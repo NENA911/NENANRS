@@ -1,0 +1,18 @@
+{
+  "name": "nena-nrs-modernization",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "import": "node src/import-current.mjs",
+    "reset": "node src/reset-from-source.mjs",
+    "generate": "node src/generate.mjs",
+    "validate": "node src/validate.mjs",
+    "dev": "node src/server.mjs",
+    "start": "node src/server.mjs",
+    "bundle": "node scripts/make-deploy-bundle.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

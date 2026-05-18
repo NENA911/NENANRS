@@ -1,0 +1,14 @@
+{
+  "source": "http://technet.nena.org/nrs/registry",
+  "registryCount": 53,
+  "publishedCount": 49,
+  "unpublishedCount": 4,
+  "repairs": [
+    {
+      "token": "StreetNamePreTypeSeparators",
+      "notes": [
+        "Removed extra closing </entry> before the 'de los' row."
+      ]
+    }
+  ]
+}
