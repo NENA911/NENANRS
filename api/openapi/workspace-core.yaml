@@ -1,0 +1,1271 @@
+openapi: 3.0.3
+info:
+  title: NENA Workspace Core API
+  version: 0.1.0
+  description: >
+    Prototype 0 API skeleton for the NENA Workspace Core service.
+    This API defines the initial semantic object boundary between the
+    Next.js backend-for-frontend layer and the Go Workspace Core service.
+
+servers:
+  - url: https://workspace.example.org/api/core/v1
+    description: Placeholder production URL
+  - url: http://localhost:8080/api/core/v1
+    description: Local development
+
+tags:
+  - name: Users
+  - name: WorkingGroups
+  - name: Documents
+  - name: Sections
+  - name: Issues
+  - name: Contributions
+  - name: Meetings
+  - name: AgendaItems
+  - name: MinutesEntries
+  - name: EmailThreads
+  - name: ObjectLinks
+  - name: ObjectChangeRecords
+  - name: Health
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /users:
+    get:
+      tags: [Users]
+      summary: List users
+      operationId: listUsers
+      parameters:
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserList"
+    post:
+      tags: [Users]
+      summary: Create user
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreate"
+      responses:
+        "201":
+          description: Created user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /users/{userId}:
+    get:
+      tags: [Users]
+      summary: Get user
+      operationId: getUser
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: User
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /working-groups:
+    get:
+      tags: [WorkingGroups]
+      summary: List working groups
+      operationId: listWorkingGroups
+      parameters:
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Working groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingGroupList"
+    post:
+      tags: [WorkingGroups]
+      summary: Create working group
+      operationId: createWorkingGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkingGroupCreate"
+      responses:
+        "201":
+          description: Created working group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingGroup"
+
+  /working-groups/{workingGroupId}:
+    get:
+      tags: [WorkingGroups]
+      summary: Get working group
+      operationId: getWorkingGroup
+      parameters:
+        - $ref: "#/components/parameters/WorkingGroupId"
+      responses:
+        "200":
+          description: Working group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingGroup"
+
+  /documents:
+    get:
+      tags: [Documents]
+      summary: List documents
+      operationId: listDocuments
+      parameters:
+        - name: workingGroupId
+          in: query
+          schema:
+            $ref: "#/components/schemas/WorkingGroupId"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Documents
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentList"
+    post:
+      tags: [Documents]
+      summary: Create document
+      operationId: createDocument
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentCreate"
+      responses:
+        "201":
+          description: Created document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+
+  /documents/{documentId}:
+    get:
+      tags: [Documents]
+      summary: Get document
+      operationId: getDocument
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+
+  /documents/{documentId}/sections:
+    get:
+      tags: [Sections]
+      summary: List sections for a document
+      operationId: listDocumentSections
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Sections
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SectionList"
+    post:
+      tags: [Sections]
+      summary: Create section
+      operationId: createSection
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SectionCreate"
+      responses:
+        "201":
+          description: Created section
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Section"
+
+  /sections/{sectionId}:
+    get:
+      tags: [Sections]
+      summary: Get section
+      operationId: getSection
+      parameters:
+        - $ref: "#/components/parameters/SectionId"
+      responses:
+        "200":
+          description: Section
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Section"
+
+  /issues:
+    get:
+      tags: [Issues]
+      summary: List issues
+      operationId: listIssues
+      parameters:
+        - name: workingGroupId
+          in: query
+          schema:
+            $ref: "#/components/schemas/WorkingGroupId"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/IssueStatus"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Issues
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssueList"
+    post:
+      tags: [Issues]
+      summary: Create issue
+      operationId: createIssue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IssueCreate"
+      responses:
+        "201":
+          description: Created issue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Issue"
+
+  /issues/{issueId}:
+    get:
+      tags: [Issues]
+      summary: Get issue
+      operationId: getIssue
+      parameters:
+        - $ref: "#/components/parameters/IssueId"
+      responses:
+        "200":
+          description: Issue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Issue"
+
+  /contributions:
+    get:
+      tags: [Contributions]
+      summary: List contributions
+      operationId: listContributions
+      parameters:
+        - name: workingGroupId
+          in: query
+          schema:
+            $ref: "#/components/schemas/WorkingGroupId"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ContributionStatus"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Contributions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContributionList"
+    post:
+      tags: [Contributions]
+      summary: Create contribution
+      operationId: createContribution
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContributionCreate"
+      responses:
+        "201":
+          description: Created contribution
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contribution"
+
+  /contributions/{contributionId}:
+    get:
+      tags: [Contributions]
+      summary: Get contribution
+      operationId: getContribution
+      parameters:
+        - $ref: "#/components/parameters/ContributionId"
+      responses:
+        "200":
+          description: Contribution
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contribution"
+
+  /meetings:
+    get:
+      tags: [Meetings]
+      summary: List meetings
+      operationId: listMeetings
+      parameters:
+        - name: workingGroupId
+          in: query
+          schema:
+            $ref: "#/components/schemas/WorkingGroupId"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Meetings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeetingList"
+    post:
+      tags: [Meetings]
+      summary: Create meeting
+      operationId: createMeeting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeetingCreate"
+      responses:
+        "201":
+          description: Created meeting
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Meeting"
+
+  /meetings/{meetingId}:
+    get:
+      tags: [Meetings]
+      summary: Get meeting
+      operationId: getMeeting
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      responses:
+        "200":
+          description: Meeting
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Meeting"
+
+  /meetings/{meetingId}/agenda-items:
+    get:
+      tags: [AgendaItems]
+      summary: List agenda items for meeting
+      operationId: listMeetingAgendaItems
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      responses:
+        "200":
+          description: Agenda items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgendaItemList"
+    post:
+      tags: [AgendaItems]
+      summary: Create agenda item
+      operationId: createAgendaItem
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgendaItemCreate"
+      responses:
+        "201":
+          description: Created agenda item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgendaItem"
+
+  /agenda-items/{agendaItemId}:
+    get:
+      tags: [AgendaItems]
+      summary: Get agenda item
+      operationId: getAgendaItem
+      parameters:
+        - $ref: "#/components/parameters/AgendaItemId"
+      responses:
+        "200":
+          description: Agenda item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgendaItem"
+
+  /meetings/{meetingId}/minutes-entries:
+    get:
+      tags: [MinutesEntries]
+      summary: List minutes entries for meeting
+      operationId: listMeetingMinutesEntries
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      responses:
+        "200":
+          description: Minutes entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinutesEntryList"
+    post:
+      tags: [MinutesEntries]
+      summary: Create minutes entry
+      operationId: createMinutesEntry
+      parameters:
+        - $ref: "#/components/parameters/MeetingId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MinutesEntryCreate"
+      responses:
+        "201":
+          description: Created minutes entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinutesEntry"
+
+  /email-threads:
+    get:
+      tags: [EmailThreads]
+      summary: List email threads
+      operationId: listEmailThreads
+      parameters:
+        - name: workingGroupId
+          in: query
+          schema:
+            $ref: "#/components/schemas/WorkingGroupId"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Email threads
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailThreadList"
+
+  /email-threads/{emailThreadId}:
+    get:
+      tags: [EmailThreads]
+      summary: Get email thread
+      operationId: getEmailThread
+      parameters:
+        - $ref: "#/components/parameters/EmailThreadId"
+      responses:
+        "200":
+          description: Email thread
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailThread"
+
+  /object-links:
+    get:
+      tags: [ObjectLinks]
+      summary: List object links
+      operationId: listObjectLinks
+      parameters:
+        - name: objectId
+          in: query
+          description: Return links where the object is source or target.
+          schema:
+            $ref: "#/components/schemas/ObjectId"
+        - name: linkType
+          in: query
+          schema:
+            $ref: "#/components/schemas/ObjectLinkType"
+      responses:
+        "200":
+          description: Object links
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectLinkList"
+    post:
+      tags: [ObjectLinks]
+      summary: Create object link
+      operationId: createObjectLink
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ObjectLinkCreate"
+      responses:
+        "201":
+          description: Created object link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectLink"
+
+  /object-change-records:
+    get:
+      tags: [ObjectChangeRecords]
+      summary: List object change records
+      operationId: listObjectChangeRecords
+      parameters:
+        - name: objectId
+          in: query
+          schema:
+            $ref: "#/components/schemas/ObjectId"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Object change records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectChangeRecordList"
+
+components:
+  parameters:
+    PageLimit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    PageOffset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/UserId"
+    WorkingGroupId:
+      name: workingGroupId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/WorkingGroupId"
+    DocumentId:
+      name: documentId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/DocumentId"
+    SectionId:
+      name: sectionId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/SectionId"
+    IssueId:
+      name: issueId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/IssueId"
+    ContributionId:
+      name: contributionId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/ContributionId"
+    MeetingId:
+      name: meetingId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/MeetingId"
+    AgendaItemId:
+      name: agendaItemId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/AgendaItemId"
+    EmailThreadId:
+      name: emailThreadId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/EmailThreadId"
+
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+
+    ObjectId:
+      type: string
+      description: Typed UUIDv7 object identifier, e.g. contrib_018f6...
+      pattern: "^[a-z][a-z0-9]*_[0-9a-fA-F-]{36}$"
+
+    UserId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: usr_018f6b8c-0000-7000-8000-000000000000
+    WorkingGroupId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: wg_018f6b8c-0000-7000-8000-000000000000
+    DocumentId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: doc_018f6b8c-0000-7000-8000-000000000000
+    DocumentRevisionId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: rev_018f6b8c-0000-7000-8000-000000000000
+    SectionId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: sec_018f6b8c-0000-7000-8000-000000000000
+    IssueId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: issue_018f6b8c-0000-7000-8000-000000000000
+    ContributionId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: contrib_018f6b8c-0000-7000-8000-000000000000
+    ChangeSetId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: chg_018f6b8c-0000-7000-8000-000000000000
+    MeetingId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: mtg_018f6b8c-0000-7000-8000-000000000000
+    AgendaItemId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: ag_018f6b8c-0000-7000-8000-000000000000
+    MinutesEntryId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: min_018f6b8c-0000-7000-8000-000000000000
+    EmailThreadId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: thread_018f6b8c-0000-7000-8000-000000000000
+    EmailMessageId:
+      allOf:
+        - $ref: "#/components/schemas/ObjectId"
+      example: email_018f6b8c-0000-7000-8000-000000000000
+
+    AuditFields:
+      type: object
+      required: [createdAt, updatedAt]
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        createdBy:
+          $ref: "#/components/schemas/UserId"
+        updatedBy:
+          $ref: "#/components/schemas/UserId"
+
+    User:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, displayName, accountStatus]
+          properties:
+            id:
+              $ref: "#/components/schemas/UserId"
+            displayName:
+              type: string
+            email:
+              type: string
+              format: email
+              description: May be hidden depending on privacy settings.
+            forwardingAlias:
+              type: string
+              format: email
+            accountStatus:
+              type: string
+              enum: [active, inactive, suspended]
+
+    UserCreate:
+      type: object
+      required: [displayName, email]
+      properties:
+        displayName:
+          type: string
+        email:
+          type: string
+          format: email
+
+    UserList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+
+    WorkingGroup:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, name, status]
+          properties:
+            id:
+              $ref: "#/components/schemas/WorkingGroupId"
+            name:
+              type: string
+            abbreviation:
+              type: string
+            status:
+              type: string
+              enum: [active, inactive, archived]
+
+    WorkingGroupCreate:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        abbreviation:
+          type: string
+
+    WorkingGroupList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkingGroup"
+
+    DocumentState:
+      type: string
+      enum:
+        - baseline_draft
+        - review_draft
+        - review_period_closed
+        - comment_adjudication
+        - approved
+        - published
+        - superseded
+        - withdrawn
+
+    Document:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, workingGroupId, title, state]
+          properties:
+            id:
+              $ref: "#/components/schemas/DocumentId"
+            workingGroupId:
+              $ref: "#/components/schemas/WorkingGroupId"
+            title:
+              type: string
+            documentNumber:
+              type: string
+            state:
+              $ref: "#/components/schemas/DocumentState"
+            currentRevisionId:
+              $ref: "#/components/schemas/DocumentRevisionId"
+
+    DocumentCreate:
+      type: object
+      required: [workingGroupId, title]
+      properties:
+        workingGroupId:
+          $ref: "#/components/schemas/WorkingGroupId"
+        title:
+          type: string
+        documentNumber:
+          type: string
+
+    DocumentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Document"
+
+    Section:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, documentId, title, orderKey]
+          properties:
+            id:
+              $ref: "#/components/schemas/SectionId"
+            documentId:
+              $ref: "#/components/schemas/DocumentId"
+            parentSectionId:
+              $ref: "#/components/schemas/SectionId"
+            title:
+              type: string
+            generatedNumber:
+              type: string
+            orderKey:
+              type: string
+
+    SectionCreate:
+      type: object
+      required: [title, orderKey]
+      properties:
+        parentSectionId:
+          $ref: "#/components/schemas/SectionId"
+        title:
+          type: string
+        orderKey:
+          type: string
+
+    SectionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Section"
+
+    IssueStatus:
+      type: string
+      enum: [open, assigned, under_discussion, proposed_resolution, resolved, closed, deferred]
+
+    Issue:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, workingGroupId, title, status]
+          properties:
+            id:
+              $ref: "#/components/schemas/IssueId"
+            alias:
+              type: string
+            workingGroupId:
+              $ref: "#/components/schemas/WorkingGroupId"
+            title:
+              type: string
+            description:
+              type: string
+            status:
+              $ref: "#/components/schemas/IssueStatus"
+
+    IssueCreate:
+      type: object
+      required: [workingGroupId, title]
+      properties:
+        workingGroupId:
+          $ref: "#/components/schemas/WorkingGroupId"
+        title:
+          type: string
+        description:
+          type: string
+
+    IssueList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Issue"
+
+    ContributionStatus:
+      type: string
+      enum:
+        - submitted
+        - triaged
+        - under_discussion
+        - proposed_text_available
+        - accepted
+        - accepted_with_modification
+        - rejected
+        - deferred
+        - withdrawn
+        - incorporated
+        - closed
+
+    ContributionSourceType:
+      type: string
+      enum: [email, uploaded_file, meeting, agenda_item, minutes_entry, ballot_comment, review_comment, manual_creation]
+
+    Contribution:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, workingGroupId, title, status]
+          properties:
+            id:
+              $ref: "#/components/schemas/ContributionId"
+            alias:
+              type: string
+            workingGroupId:
+              $ref: "#/components/schemas/WorkingGroupId"
+            documentId:
+              $ref: "#/components/schemas/DocumentId"
+            title:
+              type: string
+            summary:
+              type: string
+            submitterId:
+              $ref: "#/components/schemas/UserId"
+            status:
+              $ref: "#/components/schemas/ContributionStatus"
+            sourceType:
+              $ref: "#/components/schemas/ContributionSourceType"
+            sourceObjectId:
+              $ref: "#/components/schemas/ObjectId"
+
+    ContributionCreate:
+      type: object
+      required: [workingGroupId, title]
+      properties:
+        workingGroupId:
+          $ref: "#/components/schemas/WorkingGroupId"
+        documentId:
+          $ref: "#/components/schemas/DocumentId"
+        title:
+          type: string
+        summary:
+          type: string
+        sourceType:
+          $ref: "#/components/schemas/ContributionSourceType"
+        sourceObjectId:
+          $ref: "#/components/schemas/ObjectId"
+
+    ContributionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Contribution"
+
+    MeetingStatus:
+      type: string
+      enum: [scheduled, in_progress, completed, canceled]
+
+    Meeting:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, workingGroupId, title, startsAt, status]
+          properties:
+            id:
+              $ref: "#/components/schemas/MeetingId"
+            workingGroupId:
+              $ref: "#/components/schemas/WorkingGroupId"
+            title:
+              type: string
+            startsAt:
+              type: string
+              format: date-time
+            endsAt:
+              type: string
+              format: date-time
+            status:
+              $ref: "#/components/schemas/MeetingStatus"
+
+    MeetingCreate:
+      type: object
+      required: [workingGroupId, title, startsAt]
+      properties:
+        workingGroupId:
+          $ref: "#/components/schemas/WorkingGroupId"
+        title:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+
+    MeetingList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Meeting"
+
+    AgendaItemStatus:
+      type: string
+      enum: [current, discussed, carried_forward, waiting_for_revised_contribution, deferred, blocked, completed]
+
+    AgendaItem:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, meetingId, title, orderKey, status]
+          properties:
+            id:
+              $ref: "#/components/schemas/AgendaItemId"
+            meetingId:
+              $ref: "#/components/schemas/MeetingId"
+            title:
+              type: string
+            context:
+              type: string
+            orderKey:
+              type: string
+            status:
+              $ref: "#/components/schemas/AgendaItemStatus"
+            continuesAgendaItemId:
+              $ref: "#/components/schemas/AgendaItemId"
+
+    AgendaItemCreate:
+      type: object
+      required: [title, orderKey]
+      properties:
+        title:
+          type: string
+        context:
+          type: string
+        orderKey:
+          type: string
+        continuesAgendaItemId:
+          $ref: "#/components/schemas/AgendaItemId"
+
+    AgendaItemList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgendaItem"
+
+    MinutesEntry:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, meetingId, summary]
+          properties:
+            id:
+              $ref: "#/components/schemas/MinutesEntryId"
+            meetingId:
+              $ref: "#/components/schemas/MeetingId"
+            agendaItemId:
+              $ref: "#/components/schemas/AgendaItemId"
+            summary:
+              type: string
+            decisionText:
+              type: string
+            followUpText:
+              type: string
+
+    MinutesEntryCreate:
+      type: object
+      required: [summary]
+      properties:
+        agendaItemId:
+          $ref: "#/components/schemas/AgendaItemId"
+        summary:
+          type: string
+        decisionText:
+          type: string
+        followUpText:
+          type: string
+
+    MinutesEntryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MinutesEntry"
+
+    EmailThread:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, subject]
+          properties:
+            id:
+              $ref: "#/components/schemas/EmailThreadId"
+            workingGroupId:
+              $ref: "#/components/schemas/WorkingGroupId"
+            subject:
+              type: string
+            firstMessageAt:
+              type: string
+              format: date-time
+            latestMessageAt:
+              type: string
+              format: date-time
+            messageCount:
+              type: integer
+
+    EmailThreadList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EmailThread"
+
+    ObjectLinkType:
+      type: string
+      enum:
+        - discusses
+        - proposes_change_to
+        - addresses
+        - implements
+        - continues
+        - results_in
+        - records_discussion_of
+        - records_resolution_of
+        - directs_revision_of
+        - authorizes
+        - defers
+        - affects
+        - source_of
+        - related_to
+
+    ObjectLink:
+      allOf:
+        - $ref: "#/components/schemas/AuditFields"
+        - type: object
+          required: [id, sourceObjectId, targetObjectId, linkType]
+          properties:
+            id:
+              $ref: "#/components/schemas/ObjectId"
+            sourceObjectId:
+              $ref: "#/components/schemas/ObjectId"
+            targetObjectId:
+              $ref: "#/components/schemas/ObjectId"
+            linkType:
+              $ref: "#/components/schemas/ObjectLinkType"
+            metadata:
+              type: object
+              additionalProperties: true
+
+    ObjectLinkCreate:
+      type: object
+      required: [sourceObjectId, targetObjectId, linkType]
+      properties:
+        sourceObjectId:
+          $ref: "#/components/schemas/ObjectId"
+        targetObjectId:
+          $ref: "#/components/schemas/ObjectId"
+        linkType:
+          $ref: "#/components/schemas/ObjectLinkType"
+        metadata:
+          type: object
+          additionalProperties: true
+
+    ObjectLinkList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ObjectLink"
+
+    ObjectChangeRecord:
+      type: object
+      required: [id, objectId, changeType, actorId, occurredAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/ObjectId"
+        objectId:
+          $ref: "#/components/schemas/ObjectId"
+        changeType:
+          type: string
+        actorId:
+          $ref: "#/components/schemas/UserId"
+        occurredAt:
+          type: string
+          format: date-time
+        summary:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    ObjectChangeRecordList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ObjectChangeRecord"
