@@ -273,8 +273,8 @@ export function generateRegistryXsl(registry, store) {
           th { background: #edf2f7; }
           tr:nth-child(even) td { background: #fafbfd; }
           .registry-column-Id { width: 20%; }
-          .registry-column-Description { width: 55%; }
-          .registry-column-Reference { width: 25%; }
+          .registry-column-Description { width: 42%; }
+          .registry-column-Reference { width: 38%; }
         </style>
       </head>
       <body>
