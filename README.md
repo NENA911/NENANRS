@@ -1,4 +1,8 @@
-# NENA NRS Modernization Prototype
+# NENANRS
+
+Proposed new NENA Registry System.
+
+## Modernization Prototype
 
 This is a first runnable implementation of the NRS modernization design.
 
