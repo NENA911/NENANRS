@@ -1,0 +1,20 @@
+[Unit]
+Description=Save NENA NRS registry data to S3
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=30min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=nrs
+Group=nrs
+WorkingDirectory=/opt/nena-nrs
+EnvironmentFile=/etc/nena-nrs-backup.env
+ExecStart=/usr/bin/node-22 scripts/backup-s3.mjs
+Restart=on-failure
+RestartSec=5min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

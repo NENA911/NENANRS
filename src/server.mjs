@@ -3,6 +3,9 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { createBackup, listBackups, restoreBackup, restoreStore } from "./backup-core.mjs";
+import { portableBackupControls, readBackupUpload, renderS3Backups, sendBackupDownload } from "./portable-backups.mjs";
+import { readS3Backup } from "./s3-backups.mjs";
 import {
   clone,
   childKey,
@@ -41,7 +44,7 @@ const contentTypes = {
 };
 
 function page(title, body) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><link rel="stylesheet" href="/admin/styles.css"></head><body><header class="top"><a href="/admin" class="brand">NRS Admin</a><nav><a href="/admin">Registries</a><a href="/admin/batches">Batches</a><a href="/admin/batches/start">Start Batch</a><a href="/admin/references">References</a><a href="/admin/new-registry">New Registry</a><a href="/admin/users">Users</a><a href="/admin/change-password">Password</a><a href="/nrs/registry/_registries.xml">Public XML</a><a href="/nrs/registry/_registries.json">JSON</a><form method="post" action="/admin/logout"><button class="link-button" type="submit">Logout</button></form></nav></header>${body}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><link rel="stylesheet" href="/admin/styles.css"></head><body><header class="top"><a href="/admin" class="brand">NRS Admin</a><nav><a href="/admin">Registries</a><a href="/admin/batches">Batches</a><a href="/admin/batches/start">Start Batch</a><a href="/admin/references">References</a><a href="/admin/new-registry">New Registry</a><a href="/admin/users">Users</a><a href="/admin/backups">Backups</a><a href="/admin/change-password">Password</a><a href="/nrs/registry/_registries.xml">Public XML</a><a href="/nrs/registry/_registries.json">JSON</a><form method="post" action="/admin/logout"><button class="link-button" type="submit">Logout</button></form></nav></header>${body}</body></html>`;
 }
 
 function authPage(title, body) {
@@ -310,6 +313,51 @@ async function deleteUserPost(req, res, username) {
   await saveStore(store, STORE_FILE);
   purgeUserSessions(username);
   redirect(res, "/admin/users");
+}
+
+async function backupsPage(res, message = "", danger = false) {
+  const backups = await listBackups();
+  const alert = message ? `<section class="panel ${danger ? "danger" : "warn"}"><p>${escapeHtml(message)}</p></section>` : "";
+  const rows = backups.map((backup) => {
+    const manifest = backup.manifest;
+    return `<tr><td>${escapeHtml(backup.id)}</td><td>${escapeHtml(manifest.createdAt ?? "")}</td><td>${escapeHtml(String(manifest.registryCount ?? ""))}</td><td>${escapeHtml(String(manifest.publishedCount ?? ""))}</td><td><form method="post" action="/admin/backups/${encodeURIComponent(backup.id)}/restore" class="inline-form"><input name="confirm" placeholder="RESTORE" autocomplete="off"><button class="button danger-button" type="submit">Restore</button></form></td></tr>`;
+  }).join("");
+  res.end(page("Backups", `<main class="page"><div class="hero"><h1>Backups</h1><form method="post" action="/admin/backups/create"><button class="button" type="submit">Create Local Backup</button></form></div>${alert}${portableBackupControls}<section><h2>Local Backups</h2><div class="table-wrap"><table><thead><tr><th>Backup</th><th>Created</th><th>Registries</th><th>Published</th><th>Restore</th></tr></thead><tbody>${rows || `<tr><td colspan="5">No backups found.</td></tr>`}</tbody></table></div></section></main>`));
+}
+
+async function createBackupPost(req, res) {
+  const result = await createBackup({ storeFile: STORE_FILE, label: "manual" });
+  return backupsPage(res, `Created backup ${result.id}.`);
+}
+
+async function restoreBackupPost(req, res, backupId) {
+  const form = await formData(req);
+  if (form.confirm !== "RESTORE") return backupsPage(res, "Type RESTORE to confirm.", true);
+  if (!/^\d{8}T\d{6}Z-[a-z0-9_.-]+$/.test(backupId)) return backupsPage(res, "Invalid backup identifier.", true);
+  const result = await restoreBackup(backupId, { storeFile: STORE_FILE });
+  return restoreComplete(res, result);
+}
+
+function restoreComplete(res, result) {
+  sessions.clear();
+  clearSessionCookie(res);
+  res.end(authPage("Restore Complete", `<main class="page narrow"><h1>Restore Complete</h1><section class="panel"><p>Restored from ${escapeHtml(result.restoredFrom)}.</p><p>Pre-restore safety backup: ${escapeHtml(result.safetyBackup.id)}.</p></section><p><a href="/admin/login">Sign in again</a></p></main>`));
+}
+
+async function restorePortableBackup(req, res, fromS3) {
+  try {
+    const form = fromS3 ? await formData(req) : null;
+    if (fromS3 && form.confirm !== "RESTORE") throw new Error("Missing restore confirmation.");
+    const contents = fromS3 ? await readS3Backup(form.key ?? "") : await readBackupUpload(req);
+    const result = await restoreStore(contents, { storeFile: STORE_FILE });
+    return restoreComplete(res, { ...result, restoredFrom: fromS3 ? form.key : "Uploaded JSON backup" });
+  } catch (error) {
+    console.error("Portable backup restore failed", error.message);
+    const message = "Restore failed. Check the selected backup and type RESTORE to confirm.";
+    res.statusCode = 400;
+    if (fromS3) return res.end(page("S3 Backups", await renderS3Backups(message)));
+    return backupsPage(res, message, true);
+  }
 }
 
 function pendingBatches(store) {
@@ -1110,7 +1158,18 @@ async function servePublic(req, res, url) {
 
 function styles(res) {
   res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
-  res.end(`:root{font-family:Inter,ui-sans-serif,system-ui,Arial,sans-serif;color:#182033;background:#f6f8fb}body{margin:0}.top{height:56px;background:#fff;border-bottom:1px solid #d9e0ec;display:flex;align-items:center;justify-content:space-between;padding:0 24px;position:sticky;top:0}.brand{font-weight:700;color:#172033;text-decoration:none}.top nav{display:flex;gap:16px;align-items:center}.top a{color:#27537a}.top form{margin:0}.link-button{border:0;background:transparent;color:#27537a;cursor:pointer;font:inherit;padding:0}.page{max-width:1180px;margin:0 auto;padding:28px}.page.narrow{max-width:720px}.page.login{padding-top:72px}.hero{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.hero.compact{margin-bottom:10px}.actions{display:flex;gap:8px;flex-wrap:wrap}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:24px 0 12px}.hero h2{margin:0 0 4px}.muted,.hint{color:#647086}.badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:#e6f3ec;color:#17633d;font-weight:700;font-size:12px}.button{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 12px;border:1px solid #bbc7d8;background:#fff;color:#18314a;border-radius:6px;text-decoration:none;font-weight:600;cursor:pointer}.button.primary{background:#1f6b9b;border-color:#1f6b9b;color:#fff}.button.danger-button,.danger-button{border-color:#c15353;color:#8f1d1d;background:#fff8f8}.table-wrap{overflow:auto;background:#fff;border:1px solid #d9e0ec;border-radius:8px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{overflow-wrap:anywhere;padding:10px;border-bottom:1px solid #e2e8f2;text-align:left;vertical-align:top}th{background:#edf2f8;color:#334155}tr:last-child td{border-bottom:0}.public-preview table{table-layout:fixed}.registry-column-Id{width:20%}.registry-column-Description{width:42%}.registry-column-Reference{width:38%}.form{display:grid;gap:14px;background:#fff;border:1px solid #d9e0ec;border-radius:8px;padding:18px}.form label{display:grid;gap:6px;font-weight:650}.form .check-row{align-items:start;display:grid;gap:10px;grid-template-columns:18px 1fr;font-weight:500}.form .check-row input{height:16px;margin:2px 0 0;padding:0;width:16px}.field-group{border:1px solid #d9e0ec;border-radius:8px;display:grid;gap:10px;margin:0;padding:12px}.field-group legend{color:#334155;font-weight:700;padding:0 4px}.form input,.form textarea{font:inherit;padding:10px;border:1px solid #bbc7d8;border-radius:6px}.form textarea{min-height:120px}.form input[readonly]{background:#f8fafc;color:#647086}.confirm-form{margin-top:16px}.meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.meta-grid div,.panel,.list .item{background:#fff;border:1px solid #d9e0ec;border-radius:8px;padding:14px}.meta-grid span{display:block;color:#647086;font-size:12px}.list{display:grid;gap:10px}.item{display:flex;justify-content:space-between;color:#18314a;text-decoration:none}.danger{border-color:#e09898;background:#fff8f8}.warn{border-color:#e7ca7a;background:#fffaf0}.public-header{display:flex;align-items:center;gap:18px;margin-bottom:26px}.public-header img{width:92px;height:auto}.public-header h1{margin:0}.public-preview{background:#fff}`);
+  res.write(`
+    .public-preview .table-wrap table { table-layout: auto; }
+    .public-preview .table-wrap :is(.registry-column-Id, .registry-column-Name, .registry-column-Full-Name, .registry-column-Reference, .registry-column-Date) {
+      width: 1%;
+      white-space: nowrap;
+    }
+    .public-preview .table-wrap :is(.registry-column-Description, .registry-column-Purpose) {
+      width: auto;
+      min-width: 24ch;
+    }
+  `);
+  res.end(`:root{font-family:Inter,ui-sans-serif,system-ui,Arial,sans-serif;color:#182033;background:#f6f8fb}body{margin:0}.top{min-height:56px;background:#fff;border-bottom:1px solid #d9e0ec;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:0 24px;position:sticky;top:0}.brand{font-weight:700;color:#172033;text-decoration:none}.top nav{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.top a{color:#27537a}.top form{margin:0}.link-button{border:0;background:transparent;color:#27537a;cursor:pointer;font:inherit;padding:0}.page{max-width:1180px;margin:0 auto;padding:28px}.page.narrow{max-width:720px}.page.login{padding-top:72px}.hero{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.hero.compact{margin-bottom:10px}.actions{display:flex;gap:8px;flex-wrap:wrap}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:24px 0 12px}.hero h2{margin:0 0 4px}.muted,.hint{color:#647086}.badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:#e6f3ec;color:#17633d;font-weight:700;font-size:12px}.button{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 12px;border:1px solid #bbc7d8;background:#fff;color:#18314a;border-radius:6px;text-decoration:none;font-weight:600;cursor:pointer}.button.primary{background:#1f6b9b;border-color:#1f6b9b;color:#fff}.button.danger-button,.danger-button{border-color:#c15353;color:#8f1d1d;background:#fff8f8}.table-wrap{overflow:auto;background:#fff;border:1px solid #d9e0ec;border-radius:8px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{overflow-wrap:anywhere;padding:10px;border-bottom:1px solid #e2e8f2;text-align:left;vertical-align:top}th{background:#edf2f8;color:#334155}tr:last-child td{border-bottom:0}.public-preview table{table-layout:fixed}.registry-column-Id{width:20%}.registry-column-Description{width:42%}.registry-column-Reference{width:38%}.form{display:grid;gap:14px;background:#fff;border:1px solid #d9e0ec;border-radius:8px;padding:18px}.form label{display:grid;gap:6px;font-weight:650}.form .check-row{align-items:start;display:grid;gap:10px;grid-template-columns:18px 1fr;font-weight:500}.form .check-row input{height:16px;margin:2px 0 0;padding:0;width:16px}.inline-form{display:flex;gap:8px;align-items:center}.inline-form input{font:inherit;min-height:34px;padding:0 10px;border:1px solid #bbc7d8;border-radius:6px}.field-group{border:1px solid #d9e0ec;border-radius:8px;display:grid;gap:10px;margin:0;padding:12px}.field-group legend{color:#334155;font-weight:700;padding:0 4px}.form input,.form textarea{font:inherit;padding:10px;border:1px solid #bbc7d8;border-radius:6px}.form textarea{min-height:120px}.form input[readonly]{background:#f8fafc;color:#647086}.confirm-form{margin-top:16px}.meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.meta-grid div,.panel,.list .item{background:#fff;border:1px solid #d9e0ec;border-radius:8px;padding:14px}.meta-grid span{display:block;color:#647086;font-size:12px}.list{display:grid;gap:10px}.item{display:flex;justify-content:space-between;color:#18314a;text-decoration:none}.danger{border-color:#e09898;background:#fff8f8}.warn{border-color:#e7ca7a;background:#fffaf0}.public-header{display:flex;align-items:center;gap:18px;margin-bottom:26px}.public-header img{width:92px;height:auto}.public-header h1{margin:0}.public-preview{background:#fff}`);
 }
 
 function notFound(res) {
@@ -1135,7 +1194,7 @@ async function route(req, res) {
     if (url.pathname.startsWith("/admin") && url.pathname !== "/admin/styles.css" && !url.pathname.startsWith("/admin/login") && !user) {
       return redirect(res, "/admin/login");
     }
-    if (url.pathname === "/") return redirect(res, "/admin");
+    if (url.pathname === "/") return redirect(res, "/nrs/registry/_registries.html");
     if (url.pathname === "/admin" && method === "GET") return adminHome(res);
     if (url.pathname === "/admin/logout" && method === "POST") return logout(req, res);
     if (url.pathname === "/admin/change-password" && method === "GET") return changePasswordForm(res, user);
@@ -1151,6 +1210,31 @@ async function route(req, res) {
     if (url.pathname === "/admin/users/new" && method === "POST") {
       if (!requireRole(res, user, "superuser")) return;
       return newUserPost(req, res);
+    }
+    if (url.pathname === "/admin/backups" && method === "GET") {
+      if (!requireRole(res, user, "superuser")) return;
+      return backupsPage(res);
+    }
+    if (url.pathname === "/admin/backups/create" && method === "POST") {
+      if (!requireRole(res, user, "superuser")) return;
+      return createBackupPost(req, res);
+    }
+    if (url.pathname === "/admin/backups/download" && method === "GET") {
+      if (!requireRole(res, user, "superuser")) return;
+      return await sendBackupDownload(res, STORE_FILE);
+    }
+    if (url.pathname === "/admin/backups/s3" && method === "GET") {
+      if (!requireRole(res, user, "superuser")) return;
+      return res.end(page("S3 Backups", await renderS3Backups()));
+    }
+    if ((url.pathname === "/admin/backups/upload" || url.pathname === "/admin/backups/s3/restore") && method === "POST") {
+      if (!requireRole(res, user, "superuser")) return;
+      return await restorePortableBackup(req, res, url.pathname === "/admin/backups/s3/restore");
+    }
+    let backupMatch = url.pathname.match(/^\/admin\/backups\/([^/]+)\/restore$/);
+    if (backupMatch && method === "POST") {
+      if (!requireRole(res, user, "superuser")) return;
+      return restoreBackupPost(req, res, decodeURIComponent(backupMatch[1]));
     }
     let userMatch = url.pathname.match(/^\/admin\/users\/([^/]+)\/edit$/);
     if (userMatch && method === "GET") {
@@ -1268,6 +1352,17 @@ async function route(req, res) {
   }
 }
 
-createServer(route).listen(PORT, () => {
+// Restore and other administrative writes must not replace the store concurrently.
+let pendingWrite = Promise.resolve();
+createServer((req, res) => {
+  const run = () => route(req, res).catch(error => {
+    console.error("Request failed", error.message);
+    if (res.headersSent) return res.destroy();
+    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("The request failed.");
+  });
+  if (req.method === "POST") pendingWrite = pendingWrite.then(run);
+  else void run();
+}).listen(PORT, () => {
   console.log(`NRS prototype running at http://localhost:${PORT}`);
 });

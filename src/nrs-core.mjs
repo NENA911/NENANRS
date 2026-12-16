@@ -1,4 +1,5 @@
-import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -118,7 +119,13 @@ export async function loadStore(file = "data/store.json") {
 
 export async function saveStore(store, file = "data/store.json") {
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(store, null, 2) + "\n");
+  const temporary = path.join(path.dirname(file), `.store-${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, JSON.stringify(store, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    await rename(temporary, file);
+  } finally {
+    await unlink(temporary).catch(error => { if (error.code !== "ENOENT") throw error; });
+  }
 }
 
 export function registryByToken(store, token) {
@@ -147,7 +154,8 @@ export function referenceEntries(store) {
 
 export function referenceUrl(store, referenceId) {
   const row = referenceRows(store).find((item) => item.Id === referenceId);
-  return (row?.URL ?? "").trim();
+  const url = typeof row?.URL === "string" ? row.URL.trim() : "";
+  return /^https?:\/\//i.test(url) ? url : "";
 }
 
 export function policyValues(store) {
@@ -328,7 +336,7 @@ export function registryJson(registry) {
 function linkedValueHtml(value, columnName, registry, store) {
   const text = value ?? "";
   if (registry.token === "_registries" && columnName === "Id") {
-    return `<a href="${escapeHtml(text)}.xml">${escapeHtml(text)}</a>`;
+    return `<a href="${encodeURIComponent(text)}.html">${escapeHtml(text)}</a>`;
   }
   const refUrl = columnName === "Reference" ? referenceUrl(store, text) : "";
   if (refUrl) return `<a href="${escapeHtml(refUrl)}" target="_blank">${escapeHtml(text)}</a>`;
@@ -343,13 +351,15 @@ export function renderRegistryHtml(registry, store) {
     .filter((row) => shouldRenderPublicRow(registry, row))
     .map((row) => `<tr>${columns.map((column) => `<td class="registry-column-${escapeHtml(column.name)}">${linkedValueHtml(row[column.name] ?? "", column.name, registry, store)}</td>`).join("")}</tr>`)
     .join("");
-  const parent = registry.parentRegistry ? `<a href="${escapeHtml(registry.parentRegistry)}.xml">${escapeHtml(registry.parentRegistry)}</a>` : "None";
+  const parent = registry.parentRegistry ? `<a href="${encodeURIComponent(registry.parentRegistry)}.html">${escapeHtml(registry.parentRegistry)}</a>` : "None";
   const notes = registry.notes ? `<h3>Note</h3><p class="registry-detail">${escapeHtml(registry.notes)}</p>` : "";
   const children = childRegistries(store, registry.token).filter((child) => child.published);
   const childLinks = children.length
-    ? `<h3>Child Registries</h3><ul>${children.map((child) => `<li><a href="${escapeHtml(child.token)}.xml">${escapeHtml(child.title || child.token)}</a></li>`).join("")}</ul>`
+    ? `<h3>Child Registries</h3><ul>${children.map((child) => `<li><a href="${encodeURIComponent(child.token)}.html">${escapeHtml(child.title || child.token)}</a></li>`).join("")}</ul>`
     : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(registry.title)}</title><link rel="stylesheet" href="/admin/styles.css"></head><body><main class="page public-preview"><div class="public-header"><img src="/nrs/registry/resources/nena-logo-small.png" alt="NENA: The 9-1-1 Association"><div><p class="muted">NENA: The 9-1-1 Association</p><h1>NENA Registry System</h1></div></div><h1>${escapeHtml(registry.title)}</h1><h3>Created</h3><p class="registry-detail">${escapeHtml(registry.created)}</p><h3>Last Updated</h3><p class="registry-detail">${escapeHtml(registry.lastUpdated)}</p><h3>Parent Registry</h3><p class="registry-detail">${parent}</p><h3>Management Policy</h3><p class="registry-detail">${escapeHtml(registry.managementPolicy)}</p><h3>Description</h3><p class="registry-detail">${escapeHtml(registry.description)}</p>${notes}${childLinks}<h2>Entries</h2><div class="table-wrap"><table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table></div></main></body></html>`;
+  const indexLink = registry.token === "_registries" ? "" : '<a class="button" href="_registries.html">Registry Index</a>';
+  const xmlLink = `<a class="button" href="${encodeURIComponent(registry.token)}.xml?download" download>Download XML</a>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(registry.title)}</title><link rel="stylesheet" href="/admin/styles.css"></head><body><main class="page public-preview"><div class="public-header"><img src="/nrs/registry/resources/nena-logo-small.png" alt="NENA: The 9-1-1 Association"><div><p class="muted">NENA: The 9-1-1 Association</p><h1>NENA Registry System</h1></div></div><h1>${escapeHtml(registry.title)}</h1><nav class="actions" aria-label="Registry navigation">${indexLink}${xmlLink}</nav><h3>Created</h3><p class="registry-detail">${escapeHtml(registry.created)}</p><h3>Last Updated</h3><p class="registry-detail">${escapeHtml(registry.lastUpdated)}</p><h3>Parent Registry</h3><p class="registry-detail">${parent}</p><h3>Management Policy</h3><p class="registry-detail">${escapeHtml(registry.managementPolicy)}</p><h3>Description</h3><p class="registry-detail">${escapeHtml(registry.description)}</p>${notes}${childLinks}<h2>Entries</h2><div class="table-wrap"><table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table></div></main></body></html>`;
 }
 
 export function generateRootRegistries(store) {
@@ -360,7 +370,7 @@ export function generateRootRegistries(store) {
     .map((registry) => ({
       Publish: registry.published ? "true" : "false",
       Id: registry.token,
-      Description: registry.description,
+      Description: registry.indexDescription ?? registry.description,
       Reference: registry.reference ?? registry.rows[0]?.Reference ?? "(None)"
     }));
   root.lastUpdated = todayIso();
@@ -368,7 +378,9 @@ export function generateRootRegistries(store) {
 
 export async function writePublicArtifacts(store, outDir = "public/nrs/registry") {
   generateRootRegistries(store);
-  await mkdir(outDir, { recursive: true });
+  const resourceDir = path.join(outDir, "resources");
+  await mkdir(resourceDir, { recursive: true });
+  await copyFile(new URL("./assets/nena-logo-small.png", import.meta.url), path.join(resourceDir, "nena-logo-small.png"));
   for (const file of await readdir(outDir)) {
     if (/^[^/]+\.(xml|xsd|xsl|json|html)$/.test(file)) {
       await unlink(path.join(outDir, file));

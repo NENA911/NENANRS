@@ -6,6 +6,11 @@
   "scripts": {
     "import": "node src/import-current.mjs",
     "reset": "node src/reset-from-source.mjs",
+    "backup": "node scripts/backup-store.mjs",
+    "restore": "node scripts/restore-store.mjs",
+    "backup:cycle": "node scripts/backup-cycle.mjs",
+    "backup:prune": "node scripts/prune-backups.mjs",
+    "backup:sync": "node scripts/sync-backups.mjs",
     "generate": "node src/generate.mjs",
     "validate": "node src/validate.mjs",
     "dev": "node src/server.mjs",
@@ -14,5 +19,6 @@
   },
   "engines": {
     "node": ">=22"
-  }
+  },
+  "packageManager": "pnpm@10.33.2+sha512.a90faf6feeab71ad6c6e57f94e0fe1a12f5dcc22cd754db40ae9593eb6a3e0b6b12e3540218bb37ae083404b1f2ce6db2a4121e979829b4aff94b99f49da1cf8"
 }

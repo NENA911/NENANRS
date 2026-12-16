@@ -1,6 +1,7 @@
 node_modules/
 .DS_Store
 data/source/
+data/backups/
 data/store.json
 public/nrs/
 deploy/
