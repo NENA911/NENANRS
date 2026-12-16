@@ -26,9 +26,17 @@ export function extractRootRows(xml) {
   });
 }
 
+function registryTokens(rootXml) {
+  const tokens = ["_registries", ...extractRootRows(rootXml).map(row => row.Id)];
+  if (tokens.some(token => !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$/.test(token ?? "")) || new Set(tokens).size !== tokens.length) {
+    throw new Error("Source index contains an invalid or duplicate registry token.");
+  }
+  return tokens;
+}
+
 function storeFromXmlSet(rootXml, registryXmlByToken, sourceLabel, snapshotLabel) {
   const rootRows = extractRootRows(rootXml);
-  const tokens = ["_registries", ...rootRows.map((row) => row.Id)];
+  const tokens = registryTokens(rootXml);
   const publishByToken = new Map(rootRows.map((row) => [row.Id, row.Publish === "true"]));
   const indexDescriptionByToken = new Map(rootRows.map((row) => [row.Id, row.Description]));
   const referenceByToken = new Map(rootRows.map((row) => [row.Id, row.Reference || ""]));
@@ -76,8 +84,7 @@ export async function importFromCurrentSite(options = {}) {
 
   const rootXml = await fetchText(`${baseUrl}/_registries.xml`);
   await writeFile(path.join(sourceDir, "_registries.xml"), rootXml);
-  const rootRows = extractRootRows(rootXml);
-  const tokens = ["_registries", ...rootRows.map((row) => row.Id)];
+  const tokens = registryTokens(rootXml);
   const registryXmlByToken = new Map([["_registries", rootXml]]);
 
   for (const token of tokens.filter((token) => token !== "_registries")) {
@@ -103,8 +110,7 @@ export async function importFromCurrentSite(options = {}) {
 export async function resetFromCachedSource(options = {}) {
   const sourceDir = options.sourceDir ?? DEFAULT_SOURCE_DIR;
   const rootXml = await readFile(path.join(sourceDir, "_registries.xml"), "utf8");
-  const rootRows = extractRootRows(rootXml);
-  const tokens = ["_registries", ...rootRows.map((row) => row.Id)];
+  const tokens = registryTokens(rootXml);
   const registryXmlByToken = new Map();
   for (const token of tokens) {
     registryXmlByToken.set(token, await readFile(path.join(sourceDir, `${token}.xml`), "utf8"));

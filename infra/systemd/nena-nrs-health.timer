@@ -1,0 +1,9 @@
+[Unit]
+Description=Check NENA NRS health every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

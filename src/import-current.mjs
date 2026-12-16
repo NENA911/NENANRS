@@ -1,14 +1,13 @@
 import { writeFile } from "node:fs/promises";
 import { importFromCurrentSite } from "./source-import.mjs";
-import { saveStore, writePublicArtifacts } from "./nrs-core.mjs";
+import { publishRelease } from "./publish-release.mjs";
 
 async function main() {
   const store = await importFromCurrentSite({
     baseUrl: process.env.NRS_SOURCE_URL,
     sourceDir: process.env.NRS_SOURCE_DIR
   });
-  await saveStore(store);
-  await writePublicArtifacts(store);
+  await publishRelease(store, { storeFile: process.env.NRS_STORE });
   await writeFile("data/import-report.json", JSON.stringify(store.importReport, null, 2) + "\n");
   console.log(`Imported ${store.importReport.registryCount} registries.`);
   console.log(`Published: ${store.importReport.publishedCount}; unpublished: ${store.importReport.unpublishedCount}.`);

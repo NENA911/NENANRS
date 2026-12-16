@@ -1,0 +1,21 @@
+[Unit]
+Description=NENA NRS editor
+After=network.target
+
+[Service]
+User=nrs
+Group=nrs
+WorkingDirectory=/opt/nena-nrs
+EnvironmentFile=-/etc/nena-nrs.env
+EnvironmentFile=-/etc/nena-nrs-backup.env
+Environment=NRS_TRUST_LOOPBACK_PROXY=1
+ExecStart=/usr/bin/node-22 src/server.mjs
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/nena-nrs/data
+
+[Install]
+WantedBy=multi-user.target

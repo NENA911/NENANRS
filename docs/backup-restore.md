@@ -1,81 +1,28 @@
-# Backup and Restore
+# Backup and restore
 
-The prototype treats `data/store.json` as the canonical runtime state. Generated files under
-`public/nrs` are rebuildable from the store, but backups include a copy for inspection and quick
-comparison.
+The JSON store is the recovery payload. Public HTML, XML, and schemas can be rebuilt from it. A backup contains registry rows, draft batches, and user records including password hashes. Treat both downloads and S3 objects as private.
 
-## Commands
+## Production backup
 
-```bash
-npm run import
-npm run reset
-npm run backup -- --label manual
-npm run restore -- <backup-id-or-path>
-npm run backup:prune
-npm run backup:sync
-```
+`nena-nrs-backup.timer` runs at 3:15 a.m. Eastern and invokes `node scripts/backup-s3.mjs`. The service uses `NRS_BACKUP_BUCKET`, `AWS_REGION`, and the EC2 instance role. The role lists, reads, and writes backup objects in the private encrypted bucket. It cannot delete them. The job writes one immutable key per UTC period, with weeks starting on Monday. Retries do not overwrite recovery points.
 
-`npm run import` converts the current public NRS registry site into `data/store.json` and refreshes
-`data/source`. `npm run reset` rebuilds `data/store.json` from the cached XML files in `data/source`.
+| Prefix | S3 expiration after upload |
+| --- | --- |
+| `daily/` | 7 days |
+| `weekly/` | 30 days |
+| `monthly/` | 365 days |
+| `yearly/` | No expiration |
 
-Backups are written under `data/backups/<timestamp>-<label>/` and contain:
+The first successful backup in each period fills that tier. Loss between recovery points can cost up to a day of edits. Confirm the latest daily backup from `/admin/backups/s3` or `journalctl -u nena-nrs-backup.service`.
 
-- `store.json`
-- `manifest.json`
-- `import-report.json`, when present
-- `public-nrs/`, when generated artifacts exist
+## Restore or rollback
 
-The admin UI exposes local backup creation and superuser-only restore at `/admin/backups`. Restore
-creates a pre-restore safety backup, restores `store.json`, regenerates public artifacts, and clears
-active sessions.
+Sign in as a superuser and open `/admin/backups`. Upload a JSON download or select a recovery point under **S3 Backups**. Type `RESTORE` to confirm. The app saves a local safety copy and validates the replacement release before switching to it. It signs out existing sessions after a successful switch. Restoring a historical backup can restore its historical user accounts and passwords.
 
-## S3-Compatible Sync
+For a quick rollback to the prior publication, stop the editor and run `npm run release:rollback -- --confirm` as the service user from the installation directory. This keeps current user accounts, saves a safety copy, and republishes the previous snapshot. Nginx continues serving the public site during the editor stop. Restart the editor and verify HTML and XML after the rollback.
 
-Remote sync uses the AWS CLI so AWS S3 and Backblaze B2 can both be used without adding application
-credentials or cloud SDK dependencies.
+For a disaster recovery drill, download a selected S3 object into a fresh private `data/store.json` on a separate test host or directory. Run `npm run generate` and `npm run validate`. Verify the HTML index, one detail page, the XML download, and an authorized login before considering that copy ready. Do not set the test Nginx config to serve the live directory.
 
-Example environment:
+## Older local tools
 
-```bash
-export NRS_BACKUP_TARGETS="aws=s3://nena-nrs-backups/prod,backblaze=s3://nena-nrs-backups/prod"
-export NRS_BACKUP_PROFILE_AWS="nena-aws"
-export NRS_BACKUP_PROFILE_BACKBLAZE="nena-b2"
-export NRS_BACKUP_ENDPOINT_BACKBLAZE="https://s3.us-west-004.backblazeb2.com"
-```
-
-Then run:
-
-```bash
-npm run backup:sync
-```
-
-## Retention
-
-The local pruning rule keeps:
-
-- one backup per day for the latest 7 days
-- one backup per week for the latest 4 weeks
-- one backup per month for the latest 12 months
-- one backup per year indefinitely
-
-Tune with:
-
-```bash
-NRS_BACKUP_KEEP_DAILY=7
-NRS_BACKUP_KEEP_WEEKLY=4
-NRS_BACKUP_KEEP_MONTHLY=12
-```
-
-## Scheduled Operations
-
-On the production host, the simple daily command is:
-
-```bash
-npm run backup -- --label scheduled
-npm run backup:prune
-npm run backup:sync
-```
-
-GitHub Actions can run the same commands once the hosting model is decided, but it needs a secure
-way to reach the live `store.json`, such as running on the server, using SSH to execute the commands
-there, or downloading the current store from a protected production endpoint before syncing.
+`npm run backup`, `npm run restore -- <id-or-path>` and `npm run backup:prune` are local operator tools. Stop the editor before using a CLI command that writes the store. `npm run backup:sync` is an optional legacy S3-compatible upload helper. It no longer propagates deletions and is separate from the live S3 tier policy. Keep it pointed at a separate destination if you still use it.

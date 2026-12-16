@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { MAX_BACKUP_BYTES, parsePortableBackup } from "./backup-core.mjs";
 import { escapeHtml } from "./nrs-core.mjs";
 import { listS3Backups, s3BackupsConfigured } from "./s3-backups.mjs";
+import { activeStoreFile } from "./release-paths.mjs";
 
 export const portableBackupControls = `<section><h2>Download or Upload</h2>
 <p>Keep downloaded backups private. They contain user records and password hashes.</p>
@@ -32,7 +33,7 @@ export async function readBackupUpload(req) {
 }
 
 export async function sendBackupDownload(res, storeFile) {
-  const file = await readFile(storeFile);
+  const file = await readFile(activeStoreFile(storeFile));
   parsePortableBackup(file);
   res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store", "Content-Disposition": `attachment; filename="nena-nrs-${new Date().toISOString().slice(0, 10)}.json"` });
   res.end(file);

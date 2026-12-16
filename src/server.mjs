@@ -6,6 +6,9 @@ import path from "node:path";
 import { createBackup, listBackups, restoreBackup, restoreStore } from "./backup-core.mjs";
 import { portableBackupControls, readBackupUpload, renderS3Backups, sendBackupDownload } from "./portable-backups.mjs";
 import { readS3Backup } from "./s3-backups.mjs";
+import { activeRegistryDirectory } from "./release-paths.mjs";
+import { publishRelease } from "./publish-release.mjs";
+import { editFingerprint, requireUnchangedDraft } from "./draft-conflicts.mjs";
 import {
   clone,
   childKey,
@@ -21,16 +24,16 @@ import {
   registryUrnFromToken,
   renderRegistryHtml,
   saveStore,
-  todayIso,
-  writePublicArtifacts
+  todayIso
 } from "./nrs-core.mjs";
 
 const PORT = Number(process.env.PORT || 3000);
 const STORE_FILE = process.env.NRS_STORE || "data/store.json";
-const PUBLIC_DIR = "public";
 const SESSION_COOKIE = "nrs_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const sessions = new Map();
+const loginAttempts = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
@@ -44,6 +47,9 @@ const contentTypes = {
 };
 
 function page(title, body) {
+  if (existsSync("/var/lib/nena-nrs-health/failed")) {
+    body = body.replace(/<main\b[^>]*>/, opening => `${opening}<p class="panel danger" role="alert">The last server maintenance check failed. Contact the NRS server administrator.</p>`);
+  }
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><link rel="stylesheet" href="/admin/styles.css"></head><body><header class="top"><a href="/admin" class="brand">NRS Admin</a><nav><a href="/admin">Registries</a><a href="/admin/batches">Batches</a><a href="/admin/batches/start">Start Batch</a><a href="/admin/references">References</a><a href="/admin/new-registry">New Registry</a><a href="/admin/users">Users</a><a href="/admin/backups">Backups</a><a href="/admin/change-password">Password</a><a href="/nrs/registry/_registries.xml">Public XML</a><a href="/nrs/registry/_registries.json">JSON</a><form method="post" action="/admin/logout"><button class="link-button" type="submit">Logout</button></form></nav></header>${body}</body></html>`;
 }
 
@@ -58,7 +64,15 @@ function redirect(res, location) {
 
 async function requestBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let length = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    length += chunk.length;
+    if (length > 1024 * 1024) {
+      req.resume();
+      throw Object.assign(new Error("Form exceeds 1 MiB."), { statusCode: 413 });
+    }
+    chunks.push(chunk);
+  }
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -82,18 +96,23 @@ function verifyPassword(password, storedHash) {
 function ensureAuthStore(store) {
   if (!Array.isArray(store.users)) store.users = [];
   if (store.users.length) return false;
+  const adminPassword = process.env.NRS_BOOTSTRAP_ADMIN_PASSWORD;
+  const superuserPassword = process.env.NRS_BOOTSTRAP_SUPERUSER_PASSWORD;
+  if (adminPassword?.length < 12 || superuserPassword?.length < 12 || !adminPassword || !superuserPassword || adminPassword === superuserPassword) {
+    throw new Error("Set two distinct bootstrap passwords of at least 12 characters to initialize admin access.");
+  }
   const createdAt = new Date().toISOString();
   store.users.push(
     {
       username: process.env.NRS_BOOTSTRAP_ADMIN_USER || "admin",
-      passwordHash: hashPassword(process.env.NRS_BOOTSTRAP_ADMIN_PASSWORD || "admin"),
+      passwordHash: hashPassword(adminPassword),
       role: "admin",
       active: true,
       createdAt
     },
     {
       username: process.env.NRS_BOOTSTRAP_SUPERUSER_USER || "superuser",
-      passwordHash: hashPassword(process.env.NRS_BOOTSTRAP_SUPERUSER_PASSWORD || "superuser"),
+      passwordHash: hashPassword(superuserPassword),
       role: "superuser",
       active: true,
       createdAt
@@ -135,14 +154,35 @@ function loginForm(res, message = "") {
 }
 
 async function loginPost(req, res) {
+  const peer = req.socket.remoteAddress;
+  const client = process.env.NRS_TRUST_LOOPBACK_PROXY === "1" && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer)
+    ? req.headers["x-real-ip"] || peer
+    : peer;
+  const now = Date.now();
+  for (const [key, attempt] of loginAttempts) if (attempt.until <= now) loginAttempts.delete(key);
+  const attempt = loginAttempts.get(client) ?? { count: 0, until: now + LOGIN_WINDOW_MS };
+  if (attempt.count >= 8 || (!loginAttempts.has(client) && loginAttempts.size >= 4096)) {
+    res.statusCode = 429;
+    res.setHeader("Retry-After", Math.max(1, Math.ceil((attempt.until - now) / 1000)));
+    return loginForm(res, "Too many sign-in attempts. Try again later.");
+  }
+  attempt.count++;
+  loginAttempts.set(client, attempt);
   const store = await loadStore(STORE_FILE);
-  const changed = ensureAuthStore(store);
+  let changed;
+  try { changed = ensureAuthStore(store); }
+  catch (error) {
+    console.error(error.message);
+    res.statusCode = 503;
+    return loginForm(res, "Administrator setup is incomplete.");
+  }
   if (changed) await saveStore(store, STORE_FILE);
   const form = await formData(req);
   const user = store.users.find((item) => item.active !== false && item.username === form.username);
   if (!user || !verifyPassword(form.password ?? "", user.passwordHash)) {
     return loginForm(res, "Username or password was not recognized.");
   }
+  loginAttempts.delete(client);
   const token = randomBytes(32).toString("base64url");
   sessions.set(token, {
     username: user.username,
@@ -437,6 +477,11 @@ function stageChange(store, change, fallbackTitle) {
   return batch;
 }
 
+function staleForm(res, token) {
+  res.statusCode = 409;
+  return res.end(page("Registry changed", `<main class="page"><h1>Registry changed</h1><p>Open a fresh form before staging this edit.</p><a href="/admin/registry/${encodeURIComponent(token)}">Back to registry</a></main>`));
+}
+
 function referenceDatalist(store) {
   const options = referenceEntries(store)
     .filter((reference) => reference.id)
@@ -475,6 +520,7 @@ function applyBatchToStore(store, batch) {
   if (batch.kind === "add-column") {
     const registry = registryByToken(working, batch.token);
     if (!registry) throw new Error(`Unknown registry ${batch.token}`);
+    requireUnchangedDraft(registry, batch);
     if (registry.columns.some((column) => column.name === batch.columnName)) {
       throw new Error(`Column already exists: ${batch.columnName}`);
     }
@@ -494,6 +540,7 @@ function applyBatchToStore(store, batch) {
     const registry = registryByToken(working, batch.token);
     if (!registry) throw new Error(`Unknown registry ${batch.token}`);
     if (!registry.rows[batch.rowIndex]) throw new Error(`Unknown row ${batch.rowIndex + 1}`);
+    requireUnchangedDraft(registry, batch);
     registry.rows[batch.rowIndex] = Object.fromEntries(registry.columns.map((column) => {
       const current = registry.rows[batch.rowIndex][column.name] ?? "";
       return [column.name, column.name === "Date" ? current : (batch.row[column.name] ?? "")];
@@ -504,6 +551,7 @@ function applyBatchToStore(store, batch) {
     const registry = registryByToken(working, batch.token);
     if (!registry) throw new Error(`Unknown registry ${batch.token}`);
     if (!registry.rows[batch.rowIndex]) throw new Error(`Unknown row ${batch.rowIndex + 1}`);
+    requireUnchangedDraft(registry, batch);
     registry.rows.splice(batch.rowIndex, 1);
     registry.lastUpdated = todayIso();
   }
@@ -683,7 +731,7 @@ async function editPublishedRowForm(res, token, rowIndex) {
   const dateNote = registry.columns.some((column) => column.name === "Date")
     ? `<p class="muted">Date is preserved as ${escapeHtml(row.Date ?? "")}.</p>`
     : "";
-  res.end(page("Edit Published Row", `<main class="page narrow"><h1>Edit Published Row</h1><p class="muted">${escapeHtml(registry.title)} row ${rowIndex + 1}. This will be staged into a batch.</p>${dateNote}<form method="post" class="form">${inputs}${referenceDatalist(store)}<button class="button primary" type="submit">Stage Row Update</button></form></main>`));
+  res.end(page("Edit Published Row", `<main class="page narrow"><h1>Edit Published Row</h1><p class="muted">${escapeHtml(registry.title)} row ${rowIndex + 1}. This will be staged into a batch.</p>${dateNote}<form method="post" class="form"><input type="hidden" name="nrs:expected" value="${editFingerprint(registry, rowIndex)}">${inputs}${referenceDatalist(store)}<button class="button primary" type="submit">Stage Row Update</button></form></main>`));
 }
 
 async function editPublishedRowPost(req, res, token, rowIndex) {
@@ -691,8 +739,10 @@ async function editPublishedRowPost(req, res, token, rowIndex) {
   const registry = registryByToken(store, token);
   if (!registry?.rows[rowIndex]) return notFound(res);
   const form = await formData(req);
+  const expected = editFingerprint(registry, rowIndex);
+  if (form["nrs:expected"] !== expected) return staleForm(res, token);
   const row = Object.fromEntries(registry.columns.map((column) => [column.name, column.name === "Date" ? (registry.rows[rowIndex][column.name] ?? "") : (form[column.name] ?? "")]));
-  const batch = stageChange(store, { kind: "update-row", token, rowIndex, row }, `Update row ${rowIndex + 1} in ${token}`);
+  const batch = stageChange(store, { kind: "update-row", token, rowIndex, row, expected }, `Update row ${rowIndex + 1} in ${token}`);
   await saveStore(store, STORE_FILE);
   redirect(res, `/admin/batch/${batch.id}`);
 }
@@ -703,7 +753,7 @@ async function deletePublishedRowForm(res, token, rowIndex) {
   if (!registry?.rows[rowIndex]) return notFound(res);
   const row = registry.rows[rowIndex];
   const summary = registry.columns.map((column) => `<tr><th>${escapeHtml(column.name)}</th><td>${escapeHtml(row[column.name] ?? "")}</td></tr>`).join("");
-  res.end(page("Delete Published Row", `<main class="page narrow"><h1>Delete Published Row</h1><section class="panel danger"><p>This stages a row deletion for publish. Type DELETE to confirm.</p></section><div class="table-wrap"><table><tbody>${summary}</tbody></table></div><form method="post" class="form confirm-form"><label>Confirm<input name="confirm" required autocomplete="off"></label><button class="button danger-button" type="submit">Stage Row Deletion</button></form></main>`));
+  res.end(page("Delete Published Row", `<main class="page narrow"><h1>Delete Published Row</h1><section class="panel danger"><p>This stages a row deletion for publish. Type DELETE to confirm.</p></section><div class="table-wrap"><table><tbody>${summary}</tbody></table></div><form method="post" class="form confirm-form"><input type="hidden" name="nrs:expected" value="${editFingerprint(registry, rowIndex)}"><label>Confirm<input name="confirm" required autocomplete="off"></label><button class="button danger-button" type="submit">Stage Row Deletion</button></form></main>`));
 }
 
 async function deletePublishedRowPost(req, res, token, rowIndex) {
@@ -712,7 +762,9 @@ async function deletePublishedRowPost(req, res, token, rowIndex) {
   if (!registry?.rows[rowIndex]) return notFound(res);
   const form = await formData(req);
   if (form.confirm !== "DELETE") return redirect(res, `/admin/registry/${encodeURIComponent(token)}/row/${rowIndex}/delete`);
-  const batch = stageChange(store, { kind: "delete-row", token, rowIndex }, `Delete row ${rowIndex + 1} from ${token}`);
+  const expected = editFingerprint(registry, rowIndex);
+  if (form["nrs:expected"] !== expected) return staleForm(res, token);
+  const batch = stageChange(store, { kind: "delete-row", token, rowIndex, expected }, `Delete row ${rowIndex + 1} from ${token}`);
   await saveStore(store, STORE_FILE);
   redirect(res, `/admin/batch/${batch.id}`);
 }
@@ -725,17 +777,22 @@ async function addColumnForm(res, token) {
     const label = row.Value || row.Name || row.Id || row.StatusCode || `Row ${index + 1}`;
     return `<label>${escapeHtml(label)}<input name="row_${index}" autocomplete="off"></label>`;
   }).join("");
-  res.end(page(`Add Column: ${registry.title}`, `<main class="page narrow"><h1>Add Column</h1><p class="muted">${escapeHtml(registry.title)}</p><form method="post" class="form"><label>Column element name <span class="hint">XML element name only, for example Value or Reference. Do not enter a namespace or URN.</span><input name="columnName" required pattern="[A-Za-z_][A-Za-z0-9_.-]*"></label><h2>Values For Existing Rows</h2>${rowInputs}<button class="button primary" type="submit">Preview Column</button></form></main>`));
+  res.end(page(`Add Column: ${registry.title}`, `<main class="page narrow"><h1>Add Column</h1><p class="muted">${escapeHtml(registry.title)}</p><form method="post" class="form"><input type="hidden" name="nrs:expected" value="${editFingerprint(registry)}"><label>Column element name <span class="hint">XML element name only, for example Value or Reference. Do not enter a namespace or URN.</span><input name="columnName" required pattern="[A-Za-z_][A-Za-z0-9_.-]*"></label><h2>Values For Existing Rows</h2>${rowInputs}<button class="button primary" type="submit">Preview Column</button></form></main>`));
 }
 
 async function addColumnPost(req, res, token) {
   const store = await loadStore(STORE_FILE);
+  const registry = registryByToken(store, token);
+  if (!registry) return notFound(res);
   const form = await formData(req);
+  const expected = editFingerprint(registry);
+  if (form["nrs:expected"] !== expected) return staleForm(res, token);
   const batch = stageChange(store, {
     kind: "add-column",
     token,
     columnName: form.columnName,
-    columnValues: registryByToken(store, token)?.rows.map((_, index) => form[`row_${index}`] ?? "") ?? []
+    columnValues: registry.rows.map((_, index) => form[`row_${index}`] ?? ""),
+    expected
   }, `Add column ${form.columnName} to ${token}`);
   await saveStore(store, STORE_FILE);
   redirect(res, `/admin/batch/${batch.id}`);
@@ -992,7 +1049,7 @@ async function editChangeForm(res, id, changeId) {
       const label = row.Value || row.Name || row.Id || row.StatusCode || `Row ${index + 1}`;
       return `<label>${escapeHtml(label)}<input name="row_${index}" value="${escapeHtml(change.columnValues?.[index] ?? "")}" autocomplete="off"></label>`;
     }).join("");
-    return res.end(page("Edit Staged Column", `<main class="page narrow"><h1>Edit Staged Column</h1><form method="post" class="form"><label>Column element name<input name="columnName" required pattern="[A-Za-z_][A-Za-z0-9_.-]*" value="${escapeHtml(change.columnName)}"></label><h2>Values For Existing Rows</h2>${rowInputs}<button class="button primary" type="submit">Save Staged Column</button></form></main>`));
+    return res.end(page("Edit Staged Column", `<main class="page narrow"><h1>Edit Staged Column</h1><form method="post" class="form"><input type="hidden" name="nrs:expected" value="${editFingerprint(registry)}"><label>Column element name<input name="columnName" required pattern="[A-Za-z_][A-Za-z0-9_.-]*" value="${escapeHtml(change.columnName)}"></label><h2>Values For Existing Rows</h2>${rowInputs}<button class="button primary" type="submit">Save Staged Column</button></form></main>`));
   }
   if (change.kind === "create-registry") {
     const registry = change.registry;
@@ -1019,8 +1076,12 @@ async function editChangePost(req, res, id, changeId) {
     change.row = Object.fromEntries(registry.columns.map((column) => [column.name, column.name === "Date" ? (change.row.Date ?? todayUs()) : (form[column.name] ?? "")]));
   }
   if (change.kind === "add-column") {
+    const registry = registryByToken(store, change.token);
+    if (!registry) return notFound(res);
+    const expected = editFingerprint(registry);
+    if (form["nrs:expected"] !== expected || change.expected !== expected) return staleForm(res, change.token);
     change.columnName = form.columnName;
-    change.columnValues = registryByToken(store, change.token)?.rows.map((_, index) => form[`row_${index}`] ?? "") ?? [];
+    change.columnValues = registry.rows.map((_, index) => form[`row_${index}`] ?? "");
   }
   if (change.kind === "create-registry") {
     const columnNames = form.columns.split(",").map((name) => name.trim()).filter(Boolean);
@@ -1130,46 +1191,48 @@ async function publishBatch(req, res, id) {
     publishedAt: nextBatch.publishedAt,
     date: todayIso()
   });
-  await saveStore(nextStore, STORE_FILE);
-  await writePublicArtifacts(nextStore);
+  const root = registryByToken(nextStore, "_registries");
+  if (root) root.lastUpdated = todayIso();
+  try {
+    await publishRelease(nextStore, { storeFile: STORE_FILE });
+  } catch (error) {
+    console.error("Registry publication failed", error.message);
+    res.statusCode = 422;
+    return res.end(page("Publish failed", `<main class="page"><h1>Publish failed</h1><p>The current release is still live.</p><pre>${escapeHtml(error.message)}</pre><a href="/admin/batch/${id}">Back to draft</a></main>`));
+  }
   redirect(res, `/admin/registry/${encodeURIComponent(publishRedirectToken(batch))}`);
 }
 
 async function servePublic(req, res, url) {
-  const urlPath = url.pathname;
-  const requested = path.normalize(decodeURIComponent(urlPath.replace(/^\//, "")));
-  if (requested.includes("..")) return notFound(res);
-  const file = path.join(PUBLIC_DIR, requested);
-  if (!existsSync(file)) return notFound(res);
+  const prefix = "/nrs/registry/";
+  if (!url.pathname.startsWith(prefix)) return notFound(res);
+  const requested = decodeURIComponent(url.pathname.slice(prefix.length));
+  if (requested.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) return notFound(res);
+  const file = path.join(activeRegistryDirectory(STORE_FILE), requested);
+  const contents = await readFile(file).catch(error => {
+    if (["ENOENT", "EISDIR", "ENOTDIR"].includes(error.code)) return null;
+    throw error;
+  });
+  if (!contents) return notFound(res);
   const ext = path.extname(file);
   const headers = { "Content-Type": contentTypes[ext] ?? "application/octet-stream" };
   if (url.searchParams.has("download")) {
     headers["Content-Disposition"] = `attachment; filename="${path.basename(file)}"`;
     if (ext === ".xml") {
-      let body = await readFile(file, "utf8");
+      let body = contents.toString("utf8");
       body = body.replace(/<\?xml-stylesheet[^?]*\?>\n?/, "");
       res.writeHead(200, headers);
       return res.end(body);
     }
   }
   res.writeHead(200, headers);
-  res.end(await readFile(file));
+  res.end(contents);
 }
 
-function styles(res) {
+async function styles(res) {
+  const css = await readFile(new URL("./assets/admin.css", import.meta.url));
   res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
-  res.write(`
-    .public-preview .table-wrap table { table-layout: auto; }
-    .public-preview .table-wrap :is(.registry-column-Id, .registry-column-Name, .registry-column-Full-Name, .registry-column-Reference, .registry-column-Date) {
-      width: 1%;
-      white-space: nowrap;
-    }
-    .public-preview .table-wrap :is(.registry-column-Description, .registry-column-Purpose) {
-      width: auto;
-      min-width: 24ch;
-    }
-  `);
-  res.end(`:root{font-family:Inter,ui-sans-serif,system-ui,Arial,sans-serif;color:#182033;background:#f6f8fb}body{margin:0}.top{min-height:56px;background:#fff;border-bottom:1px solid #d9e0ec;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:0 24px;position:sticky;top:0}.brand{font-weight:700;color:#172033;text-decoration:none}.top nav{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.top a{color:#27537a}.top form{margin:0}.link-button{border:0;background:transparent;color:#27537a;cursor:pointer;font:inherit;padding:0}.page{max-width:1180px;margin:0 auto;padding:28px}.page.narrow{max-width:720px}.page.login{padding-top:72px}.hero{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.hero.compact{margin-bottom:10px}.actions{display:flex;gap:8px;flex-wrap:wrap}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:24px 0 12px}.hero h2{margin:0 0 4px}.muted,.hint{color:#647086}.badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;background:#e6f3ec;color:#17633d;font-weight:700;font-size:12px}.button{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 12px;border:1px solid #bbc7d8;background:#fff;color:#18314a;border-radius:6px;text-decoration:none;font-weight:600;cursor:pointer}.button.primary{background:#1f6b9b;border-color:#1f6b9b;color:#fff}.button.danger-button,.danger-button{border-color:#c15353;color:#8f1d1d;background:#fff8f8}.table-wrap{overflow:auto;background:#fff;border:1px solid #d9e0ec;border-radius:8px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{overflow-wrap:anywhere;padding:10px;border-bottom:1px solid #e2e8f2;text-align:left;vertical-align:top}th{background:#edf2f8;color:#334155}tr:last-child td{border-bottom:0}.public-preview table{table-layout:fixed}.registry-column-Id{width:20%}.registry-column-Description{width:42%}.registry-column-Reference{width:38%}.form{display:grid;gap:14px;background:#fff;border:1px solid #d9e0ec;border-radius:8px;padding:18px}.form label{display:grid;gap:6px;font-weight:650}.form .check-row{align-items:start;display:grid;gap:10px;grid-template-columns:18px 1fr;font-weight:500}.form .check-row input{height:16px;margin:2px 0 0;padding:0;width:16px}.inline-form{display:flex;gap:8px;align-items:center}.inline-form input{font:inherit;min-height:34px;padding:0 10px;border:1px solid #bbc7d8;border-radius:6px}.field-group{border:1px solid #d9e0ec;border-radius:8px;display:grid;gap:10px;margin:0;padding:12px}.field-group legend{color:#334155;font-weight:700;padding:0 4px}.form input,.form textarea{font:inherit;padding:10px;border:1px solid #bbc7d8;border-radius:6px}.form textarea{min-height:120px}.form input[readonly]{background:#f8fafc;color:#647086}.confirm-form{margin-top:16px}.meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.meta-grid div,.panel,.list .item{background:#fff;border:1px solid #d9e0ec;border-radius:8px;padding:14px}.meta-grid span{display:block;color:#647086;font-size:12px}.list{display:grid;gap:10px}.item{display:flex;justify-content:space-between;color:#18314a;text-decoration:none}.danger{border-color:#e09898;background:#fff8f8}.warn{border-color:#e7ca7a;background:#fffaf0}.public-header{display:flex;align-items:center;gap:18px;margin-bottom:26px}.public-header img{width:92px;height:auto}.public-header h1{margin:0}.public-preview{background:#fff}`);
+  res.end(css);
 }
 
 function notFound(res) {
@@ -1185,11 +1248,6 @@ async function route(req, res) {
     if (url.pathname === "/admin/styles.css") return styles(res);
     if (url.pathname === "/admin/login" && method === "GET") return loginForm(res);
     if (url.pathname === "/admin/login" && method === "POST") return loginPost(req, res);
-    if (url.pathname.startsWith("/admin/")) {
-      const store = await loadStore(STORE_FILE);
-      const changed = ensureAuthStore(store);
-      if (changed) await saveStore(store, STORE_FILE);
-    }
     const user = url.pathname.startsWith("/admin") ? currentUser(req) : null;
     if (url.pathname.startsWith("/admin") && url.pathname !== "/admin/styles.css" && !url.pathname.startsWith("/admin/login") && !user) {
       return redirect(res, "/admin/login");
@@ -1347,22 +1405,22 @@ async function route(req, res) {
     if (url.pathname.startsWith("/nrs/")) return servePublic(req, res, url);
     return notFound(res);
   } catch (error) {
-    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end(error.stack);
+    throw error;
   }
 }
 
 // Restore and other administrative writes must not replace the store concurrently.
 let pendingWrite = Promise.resolve();
-createServer((req, res) => {
+const server = createServer((req, res) => {
   const run = () => route(req, res).catch(error => {
-    console.error("Request failed", error.message);
+    console.error("Request failed", error);
     if (res.headersSent) return res.destroy();
-    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("The request failed.");
+    res.writeHead(error.statusCode === 413 ? 413 : 500, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(error.statusCode === 413 ? "The request was too large." : "The request failed.");
   });
   if (req.method === "POST") pendingWrite = pendingWrite.then(run);
   else void run();
-}).listen(PORT, () => {
-  console.log(`NRS prototype running at http://localhost:${PORT}`);
+});
+server.listen(PORT, process.env.NRS_BIND || "127.0.0.1", () => {
+  console.log(`NRS listening on ${server.address().port}`);
 });

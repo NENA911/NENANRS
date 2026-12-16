@@ -1,8 +1,9 @@
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadStore, saveStore, writePublicArtifacts } from "./nrs-core.mjs";
+import { loadStore, saveStore } from "./nrs-core.mjs";
+import { publishRelease } from "./publish-release.mjs";
+import { activeRegistryDirectory } from "./release-paths.mjs";
 
 export const DEFAULT_BACKUP_DIR = "data/backups";
 export const DEFAULT_STORE_FILE = "data/store.json";
@@ -39,7 +40,6 @@ async function copyDir(src, dest) {
 export async function createBackup(options = {}) {
   const storeFile = options.storeFile ?? DEFAULT_STORE_FILE;
   const backupDir = options.backupDir ?? DEFAULT_BACKUP_DIR;
-  const publicDir = options.publicDir ?? "public/nrs";
   const label = slug(options.label ?? "manual");
   const id = `${timestampId()}-${label}`;
   const backupPath = path.join(backupDir, id);
@@ -50,7 +50,8 @@ export async function createBackup(options = {}) {
   if (existsSync("data/import-report.json")) {
     await copyFile("data/import-report.json", path.join(backupPath, "import-report.json"));
   }
-  await copyDir(publicDir, path.join(backupPath, "public-nrs"));
+  if (options.publicDir) await copyDir(options.publicDir, path.join(backupPath, "public-nrs"));
+  else await copyDir(activeRegistryDirectory(storeFile), path.join(backupPath, "public-nrs", "registry"));
   const manifest = {
     id,
     label,
@@ -120,38 +121,18 @@ export function parsePortableBackup(contents) {
 export async function restoreStore(contents, options = {}) {
   const storeFile = options.storeFile ?? DEFAULT_STORE_FILE;
   const backupDir = options.backupDir ?? DEFAULT_BACKUP_DIR;
-  const outDir = options.outDir ?? "public/nrs/registry";
   const store = parsePortableBackup(contents);
   if (!store.users?.length) store.users = (await loadStore(storeFile)).users;
   if (store.users?.length && !store.users.some(user => user.role === "superuser" && user.active !== false)) {
     throw new Error("Backup has no active superuser.");
   }
-  const staged = await mkdtemp(path.join(tmpdir(), "nrs-restore-"));
-  try {
-    await writePublicArtifacts(store, staged);
-  } finally {
-    await rm(staged, { recursive: true, force: true });
-  }
-
   const safetyBackup = await createBackup({
     storeFile,
     backupDir,
     publicDir: options.publicDir,
     label: "pre-restore"
   });
-  const pendingStore = await mkdtemp(path.join(path.dirname(storeFile), ".restore-"));
-  try {
-    await saveStore(store, path.join(pendingStore, "store.json"));
-    try {
-      await writePublicArtifacts(store, outDir);
-      await rename(path.join(pendingStore, "store.json"), storeFile);
-    } catch (error) {
-      await writePublicArtifacts(await loadStore(storeFile), outDir);
-      throw error;
-    }
-  } finally {
-    await rm(pendingStore, { recursive: true, force: true });
-  }
+  await publishRelease(store, { storeFile });
   return { safetyBackup };
 }
 

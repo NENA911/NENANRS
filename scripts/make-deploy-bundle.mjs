@@ -1,7 +1,8 @@
-import { mkdir, cp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, cp, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { activeRegistryDirectory, activeStoreFile } from "../src/release-paths.mjs";
 
 const outRoot = "deploy";
 const bundleRoot = path.join(outRoot, "nena-nrs-prototype");
@@ -24,13 +25,13 @@ async function main() {
   await copyRequired("README.md", path.join(bundleRoot, "README.md"));
   await copyRequired("DEPLOY_HOSTINGER.md", path.join(bundleRoot, "DEPLOY_HOSTINGER.md"));
   await copyRequired("src", path.join(bundleRoot, "src"));
-  await copyRequired("data/store.json", path.join(bundleRoot, "data/store.json"));
-  await copyRequired("public/nrs", path.join(bundleRoot, "public/nrs"));
+  await copyRequired(activeStoreFile(process.env.NRS_STORE), path.join(bundleRoot, "data/store.json"));
+  await copyRequired(activeRegistryDirectory(process.env.NRS_STORE), path.join(bundleRoot, "public/nrs/registry"));
 
   await writeFile(path.join(bundleRoot, "PROTOTYPE_WARNING.txt"), [
     "NENA NRS prototype deployment bundle.",
-    "No authentication is implemented yet.",
-    "Do not expose /admin publicly except to trusted reviewers.",
+    "Private archive: the store may contain password hashes and draft data.",
+    "Configure HTTPS and strong bootstrap credentials before exposing the editor.",
     ""
   ].join("\n"));
 
@@ -40,6 +41,7 @@ async function main() {
   if (result.status !== 0) {
     throw new Error(result.stderr || "tar failed");
   }
+  await chmod(archive, 0o600);
 
   console.log(`Created ${archive}`);
 }

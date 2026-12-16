@@ -1,0 +1,6 @@
+[Unit]
+Description=Record NENA NRS maintenance failure for admins
+
+[Service]
+Type=oneshot
+ExecStart=/opt/nena-nrs/infra/systemd/maintain.sh alert

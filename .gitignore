@@ -3,5 +3,6 @@ node_modules/
 data/source/
 data/backups/
 data/store.json
+data/*.releases/
 public/nrs/
 deploy/

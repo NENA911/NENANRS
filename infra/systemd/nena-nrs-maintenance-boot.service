@@ -1,0 +1,15 @@
+[Unit]
+Description=Verify NENA NRS after a maintenance reboot
+Wants=network-online.target nginx.service nena-nrs.service
+After=network-online.target nginx.service nena-nrs.service
+ConditionPathExists=/var/lib/nena-nrs-health/reboot-pending
+OnFailure=nena-nrs-maintenance-alert.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/nena-nrs-maintenance.env
+ExecStart=/opt/nena-nrs/infra/systemd/maintain.sh verify
+TimeoutStartSec=3min
+
+[Install]
+WantedBy=multi-user.target

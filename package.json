@@ -13,6 +13,8 @@
     "backup:sync": "node scripts/sync-backups.mjs",
     "generate": "node src/generate.mjs",
     "validate": "node src/validate.mjs",
+    "test": "node --test test/*.test.mjs",
+    "release:rollback": "node scripts/rollback-release.mjs",
     "dev": "node src/server.mjs",
     "start": "node src/server.mjs",
     "bundle": "node scripts/make-deploy-bundle.mjs"

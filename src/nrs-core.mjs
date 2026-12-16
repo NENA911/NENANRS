@@ -2,12 +2,20 @@ import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { activeStoreFile } from "./release-paths.mjs";
 
 export const ROOT_NAMESPACE = "urn:nena:xml:namespace:nrs";
 export const REGISTRY_NAMESPACE_PREFIX = "urn:nena:xml:namespace:nrs";
 
 export function todayIso() {
   return new Date().toISOString().slice(0, 10);
+}
+
+// The legacy site used this placeholder for missing dates and sometimes omitted zero padding.
+export function normalizeLegacyDate(value) {
+  if (value == null || value === "" || value === "undefined--undefined") return "";
+  return String(value).replace(/^(\d{4})-(\d{1,2})-(\d{1,2})$/, (_, year, month, day) =>
+    `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
 }
 
 export function escapeXml(value = "") {
@@ -86,8 +94,8 @@ export function parseRegistryXml(token, xml) {
   return {
     token: firstTag(detailsBlock, "token") || token,
     title: firstTag(detailsBlock, "title") || token,
-    created: firstTag(detailsBlock, "created"),
-    lastUpdated: firstTag(detailsBlock, "last-updated"),
+    created: normalizeLegacyDate(firstTag(detailsBlock, "created")),
+    lastUpdated: normalizeLegacyDate(firstTag(detailsBlock, "last-updated")),
     parentRegistry: firstTag(detailsBlock, "parent-registry"),
     managementPolicy: firstTag(detailsBlock, "management-policy"),
     description: firstTag(detailsBlock, "description"),
@@ -103,7 +111,8 @@ export function parseRegistryXml(token, xml) {
 }
 
 export async function loadStore(file = "data/store.json") {
-  if (!existsSync(file)) {
+  const current = activeStoreFile(file);
+  if (current === file && !existsSync(file)) {
     return {
       version: 1,
       importedAt: null,
@@ -114,10 +123,11 @@ export async function loadStore(file = "data/store.json") {
       snapshots: []
     };
   }
-  return JSON.parse(await readFile(file, "utf8"));
+  return JSON.parse(await readFile(current, "utf8"));
 }
 
 export async function saveStore(store, file = "data/store.json") {
+  file = activeStoreFile(file);
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = path.join(path.dirname(file), `.store-${randomUUID()}.tmp`);
   try {
@@ -204,7 +214,6 @@ export function parentHasLikelyChildRow(parent, childToken) {
 export function generateRegistryXml(registry) {
   const token = registry.token;
   const entryNs = registry.namespace || `${REGISTRY_NAMESPACE_PREFIX}.${token}`;
-  const stylesheet = registry.stylesheet || `${token}.xsl`;
   const optionsXml = registry.system
     ? `    <options>\n        <isSystemRegistry>true</isSystemRegistry>\n    </options>`
     : "    <options />";
@@ -216,7 +225,12 @@ export function generateRegistryXml(registry) {
     return `        <entry xmlns="${entryNs}">\n${cells}\n        </entry>`;
   }).join("\n");
 
-  return `<?xml version="1.0" encoding="UTF-8" ?>\n<?xml-stylesheet type="text/xsl" href="${escapeXml(stylesheet)}"?>\n<registry xmlns="${ROOT_NAMESPACE}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${ROOT_NAMESPACE} _nrs.xsd ${entryNs} ${escapeXml(token)}.xsd">\n${optionsXml}\n    <details>\n        <token>${escapeXml(token)}</token>\n        <title>${escapeXml(registry.title)}</title>\n        <created>${escapeXml(registry.created)}</created>\n        <last-updated>${escapeXml(registry.lastUpdated)}</last-updated>\n        <parent-registry>${escapeXml(registry.parentRegistry)}</parent-registry>\n        <management-policy>${escapeXml(registry.managementPolicy)}</management-policy>\n        <description>${escapeXml(registry.description)}</description>${registry.notes ? `\n        <notes>${escapeXml(registry.notes)}</notes>` : ""}\n    </details>\n    <entries>\n${rows}\n    </entries>\n</registry>\n`;
+  const dateElements = [["created", registry.created], ["last-updated", registry.lastUpdated]]
+    .map(([name, value]) => [name, normalizeLegacyDate(value)])
+    .filter(([, value]) => value)
+    .map(([name, value]) => `<${name}>${escapeXml(value)}</${name}>`)
+    .join("\n        ");
+  return `<?xml version="1.0" encoding="UTF-8" ?>\n<registry xmlns="${ROOT_NAMESPACE}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${ROOT_NAMESPACE} _nrs.xsd ${entryNs} ${escapeXml(token)}.xsd">\n${optionsXml}\n    <details>\n        <token>${escapeXml(token)}</token>\n        <title>${escapeXml(registry.title)}</title>\n        ${dateElements}\n        <parent-registry>${escapeXml(registry.parentRegistry)}</parent-registry>\n        <management-policy>${escapeXml(registry.managementPolicy)}</management-policy>\n        <description>${escapeXml(registry.description)}</description>${registry.notes ? `\n        <notes>${escapeXml(registry.notes)}</notes>` : ""}\n    </details>\n    <entries>\n${rows}\n    </entries>\n</registry>\n`;
 }
 
 export function generateRegistryXsd(registry) {
@@ -227,7 +241,7 @@ export function generateRegistryXsd(registry) {
 }
 
 export function generateSharedXsd() {
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<xs:schema\n        xmlns:xs="http://www.w3.org/2001/XMLSchema"\n        xmlns:tns="${ROOT_NAMESPACE}"\n        targetNamespace="${ROOT_NAMESPACE}"\n        elementFormDefault="qualified"\n        attributeFormDefault="unqualified">\n\n    <xs:element name="registry" type="tns:registryType"/>\n\n    <xs:complexType name="registryType">\n        <xs:sequence>\n            <xs:element name="options" type="tns:optionsType" minOccurs="0" maxOccurs="1"/>\n            <xs:element name="details" type="tns:detailsType" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="entries" type="tns:entriesType" minOccurs="1" maxOccurs="1"/>\n        </xs:sequence>\n    </xs:complexType>\n\n    <xs:complexType name="optionsType">\n        <xs:sequence>\n            <xs:element name="isSystemRegistry" type="xs:boolean" minOccurs="0" maxOccurs="1"/>\n        </xs:sequence>\n    </xs:complexType>\n\n    <xs:complexType name="detailsType">\n        <xs:sequence>\n            <xs:element name="token" type="xs:token" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="title" type="xs:string" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="created" type="xs:date" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="last-updated" type="xs:date" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="parent-registry" type="xs:token" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="management-policy" type="xs:string" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="description" type="xs:string" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="notes" type="xs:string" minOccurs="0" maxOccurs="1"/>\n        </xs:sequence>\n    </xs:complexType>\n\n    <xs:complexType name="entriesType">\n        <xs:sequence>\n            <xs:any minOccurs="0" maxOccurs="unbounded" processContents="lax"/>\n        </xs:sequence>\n    </xs:complexType>\n</xs:schema>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<xs:schema\n        xmlns:xs="http://www.w3.org/2001/XMLSchema"\n        xmlns:tns="${ROOT_NAMESPACE}"\n        targetNamespace="${ROOT_NAMESPACE}"\n        elementFormDefault="qualified"\n        attributeFormDefault="unqualified">\n\n    <xs:element name="registry" type="tns:registryType"/>\n\n    <xs:complexType name="registryType">\n        <xs:sequence>\n            <xs:element name="options" type="tns:optionsType" minOccurs="0" maxOccurs="1"/>\n            <xs:element name="details" type="tns:detailsType" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="entries" type="tns:entriesType" minOccurs="1" maxOccurs="1"/>\n        </xs:sequence>\n    </xs:complexType>\n\n    <xs:complexType name="optionsType">\n        <xs:sequence>\n            <xs:element name="isSystemRegistry" type="xs:boolean" minOccurs="0" maxOccurs="1"/>\n        </xs:sequence>\n    </xs:complexType>\n\n    <xs:complexType name="detailsType">\n        <xs:sequence>\n            <xs:element name="token" type="xs:token" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="title" type="xs:string" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="created" type="xs:date" minOccurs="0" maxOccurs="1"/>\n            <xs:element name="last-updated" type="xs:date" minOccurs="0" maxOccurs="1"/>\n            <xs:element name="parent-registry" type="xs:token" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="management-policy" type="xs:string" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="description" type="xs:string" minOccurs="1" maxOccurs="1"/>\n            <xs:element name="notes" type="xs:string" minOccurs="0" maxOccurs="1"/>\n        </xs:sequence>\n    </xs:complexType>\n\n    <xs:complexType name="entriesType">\n        <xs:sequence>\n            <xs:any minOccurs="0" maxOccurs="unbounded" processContents="lax"/>\n        </xs:sequence>\n    </xs:complexType>\n</xs:schema>\n`;
 }
 
 function xslReferenceChoose(columnName) {
@@ -346,20 +360,40 @@ function linkedValueHtml(value, columnName, registry, store) {
 
 export function renderRegistryHtml(registry, store) {
   const columns = visibleColumns(registry);
-  const headers = columns.map((column) => `<th class="registry-column-${escapeHtml(column.name)}">${escapeHtml(column.name)}</th>`).join("");
+  const headers = columns.map((column) => `<th scope="col" class="registry-column-${escapeHtml(column.name)}">${escapeHtml(column.name)}</th>`).join("");
   const rows = registry.rows
     .filter((row) => shouldRenderPublicRow(registry, row))
     .map((row) => `<tr>${columns.map((column) => `<td class="registry-column-${escapeHtml(column.name)}">${linkedValueHtml(row[column.name] ?? "", column.name, registry, store)}</td>`).join("")}</tr>`)
     .join("");
   const parent = registry.parentRegistry ? `<a href="${encodeURIComponent(registry.parentRegistry)}.html">${escapeHtml(registry.parentRegistry)}</a>` : "None";
-  const notes = registry.notes ? `<h3>Note</h3><p class="registry-detail">${escapeHtml(registry.notes)}</p>` : "";
+  const notes = registry.notes ? `<details class="registry-notes"><summary>Registry notes</summary><p>${escapeHtml(registry.notes)}</p></details>` : "";
   const children = childRegistries(store, registry.token).filter((child) => child.published);
   const childLinks = children.length
-    ? `<h3>Child Registries</h3><ul>${children.map((child) => `<li><a href="${encodeURIComponent(child.token)}.html">${escapeHtml(child.title || child.token)}</a></li>`).join("")}</ul>`
+    ? `<section class="registry-children"><h2>Child Registries</h2><ul>${children.map((child) => `<li><a href="${encodeURIComponent(child.token)}.html">${escapeHtml(child.title || child.token)}</a></li>`).join("")}</ul></section>`
     : "";
   const indexLink = registry.token === "_registries" ? "" : '<a class="button" href="_registries.html">Registry Index</a>';
-  const xmlLink = `<a class="button" href="${encodeURIComponent(registry.token)}.xml?download" download>Download XML</a>`;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(registry.title)}</title><link rel="stylesheet" href="/admin/styles.css"></head><body><main class="page public-preview"><div class="public-header"><img src="/nrs/registry/resources/nena-logo-small.png" alt="NENA: The 9-1-1 Association"><div><p class="muted">NENA: The 9-1-1 Association</p><h1>NENA Registry System</h1></div></div><h1>${escapeHtml(registry.title)}</h1><nav class="actions" aria-label="Registry navigation">${indexLink}${xmlLink}</nav><h3>Created</h3><p class="registry-detail">${escapeHtml(registry.created)}</p><h3>Last Updated</h3><p class="registry-detail">${escapeHtml(registry.lastUpdated)}</p><h3>Parent Registry</h3><p class="registry-detail">${parent}</p><h3>Management Policy</h3><p class="registry-detail">${escapeHtml(registry.managementPolicy)}</p><h3>Description</h3><p class="registry-detail">${escapeHtml(registry.description)}</p>${notes}${childLinks}<h2>Entries</h2><div class="table-wrap"><table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table></div></main></body></html>`;
+  const xmlLink = `<a class="button button-primary" href="${encodeURIComponent(registry.token)}.xml?download" download>Download XML</a>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(registry.title)} | NENA Registry System</title>
+<link rel="stylesheet" href="/nrs/registry/resources/registry.css"></head><body>
+<header class="masthead"><div class="page masthead-inner">
+  <a class="masthead-logo" href="https://www.nena.org/"><img src="/nrs/registry/resources/nena-logo-small.png" alt="NENA: The 9-1-1 Association" width="170" height="130"></a>
+  <a class="masthead-title" href="/">NENA Registry System</a>
+</div></header>
+<main class="page public-preview">
+  <div class="registry-heading"><h1>${escapeHtml(registry.title)}</h1><nav class="actions" aria-label="Registry navigation">${indexLink}${xmlLink}</nav></div>
+  <dl class="registry-meta">
+    <div><dt>Created</dt><dd>${escapeHtml(normalizeLegacyDate(registry.created) || "Unknown")}</dd></div>
+    <div><dt>Last updated</dt><dd>${escapeHtml(normalizeLegacyDate(registry.lastUpdated) || "Unknown")}</dd></div>
+    <div><dt>Parent registry</dt><dd>${parent}</dd></div>
+    <div><dt>Management policy</dt><dd>${escapeHtml(registry.managementPolicy || "None")}</dd></div>
+  </dl>
+  <section class="registry-description"><h2>Description</h2><p>${escapeHtml(registry.description)}</p>${notes}</section>
+  ${childLinks}
+  <h2 id="entries">Entries</h2>
+  <div class="table-wrap" role="region" aria-labelledby="entries" tabindex="0"><table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table></div>
+</main></body></html>`;
 }
 
 export function generateRootRegistries(store) {
@@ -373,14 +407,15 @@ export function generateRootRegistries(store) {
       Description: registry.indexDescription ?? registry.description,
       Reference: registry.reference ?? registry.rows[0]?.Reference ?? "(None)"
     }));
-  root.lastUpdated = todayIso();
 }
 
 export async function writePublicArtifacts(store, outDir = "public/nrs/registry") {
   generateRootRegistries(store);
   const resourceDir = path.join(outDir, "resources");
   await mkdir(resourceDir, { recursive: true });
-  await copyFile(new URL("./assets/nena-logo-small.png", import.meta.url), path.join(resourceDir, "nena-logo-small.png"));
+  for (const name of ["nena-logo-small.png", "registry.css"]) {
+    await copyFile(new URL(`./assets/${name}`, import.meta.url), path.join(resourceDir, name));
+  }
   for (const file of await readdir(outDir)) {
     if (/^[^/]+\.(xml|xsd|xsl|json|html)$/.test(file)) {
       await unlink(path.join(outDir, file));

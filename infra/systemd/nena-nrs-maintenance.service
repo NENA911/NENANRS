@@ -1,0 +1,11 @@
+[Unit]
+Description=Update NENA NRS system packages and Certbot
+Wants=network-online.target
+After=network-online.target nena-nrs-backup.service
+OnFailure=nena-nrs-maintenance-alert.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/nena-nrs-maintenance.env
+ExecStart=/opt/nena-nrs/infra/systemd/maintain.sh update
+TimeoutStartSec=30min

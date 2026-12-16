@@ -25,7 +25,7 @@ function run(command, args, env) {
 for (const target of targets) {
   const profile = process.env[`NRS_BACKUP_PROFILE_${target.name}`];
   const endpoint = process.env[`NRS_BACKUP_ENDPOINT_${target.name}`];
-  const args = ["s3", "sync", backupDir, target.url, "--delete"];
+  const args = ["s3", "sync", backupDir, target.url];
   if (profile) args.push("--profile", profile);
   if (endpoint) args.push("--endpoint-url", endpoint);
   console.log(`Syncing ${backupDir} to ${target.url}`);

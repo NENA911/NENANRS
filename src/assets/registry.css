@@ -1,0 +1,66 @@
+:root {
+  color-scheme: light;
+  --ink: #21252b;
+  --muted: #555d66;
+  --accent: #9f263b;
+  --accent-hover: #7d1c2e;
+  --paper: #fff;
+  --canvas: #f9f8f6;
+  --border: #dedcd7;
+  font: 100%/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:hover { color: var(--accent-hover); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.page { width: min(100%, 78rem); margin-inline: auto; padding-inline: clamp(1rem, 3vw, 2rem); }
+
+.masthead { background: var(--paper); border-top: 4px solid var(--accent); border-bottom: 1px solid var(--border); }
+.masthead-inner { display: flex; align-items: center; gap: 1.1rem; min-height: 5rem; }
+.masthead-logo { display: inline-flex; flex-shrink: 0; }
+.masthead-logo img { display: block; width: 4.4rem; height: auto; }
+.masthead-title { padding-inline-start: 1.1rem; border-inline-start: 1px solid var(--border); color: var(--ink); font-weight: 680; text-decoration: none; }
+
+.public-preview { padding-block: clamp(1.4rem, 3vw, 2.6rem) 3rem; }
+.registry-heading { display: flex; justify-content: space-between; align-items: center; gap: .75rem 1.5rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+h1, h2 { line-height: 1.2; }
+h1 { margin: 0; font-size: clamp(1.8rem, 3vw, 2.55rem); letter-spacing: -.035em; }
+h2 { margin: 0 0 .6rem; font-size: 1.2rem; letter-spacing: -.015em; }
+.actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.button { display: inline-flex; align-items: center; min-height: 2.5rem; padding: .4rem .8rem; border: 1px solid var(--border); border-radius: .35rem; background: var(--paper); color: var(--ink); font-size: .875rem; font-weight: 650; text-decoration: none; }
+.button:hover { border-color: var(--accent); color: var(--accent-hover); }
+.button-primary { background: var(--accent); border-color: var(--accent); color: white; }
+.button-primary:hover { background: var(--accent-hover); color: white; }
+
+.registry-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .7rem 1rem; margin: 0 0 1.25rem; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--paper); }
+.registry-meta dt { color: var(--muted); font-size: .8rem; }
+.registry-meta dd { margin: .12rem 0 0; font-size: .925rem; font-weight: 620; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.registry-description, .registry-children { margin: 0 0 1.35rem; }
+.registry-description p { max-width: 84ch; margin: 0; }
+.registry-notes { margin-top: .65rem; color: var(--muted); }
+.registry-notes summary { width: fit-content; color: var(--accent); cursor: pointer; }
+.registry-notes p { margin-top: .45rem; }
+.registry-children ul { margin: 0; padding-inline-start: 1.25rem; }
+
+.table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: .45rem; background: var(--paper); }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { padding: .55rem .75rem; border-bottom: 1px solid #e9e7e3; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { background: #f1efeb; font-weight: 680; }
+tbody tr:nth-child(even) { background: #fbfaf8; }
+tbody tr:hover, tbody tr:focus-within { background: #f9f0f1; }
+tbody tr:last-child td { border-bottom: 0; }
+.registry-column-Id a, .registry-column-Name a { font-weight: 620; }
+:is(.registry-column-Id, .registry-column-Name, .registry-column-Full-Name, .registry-column-Reference, .registry-column-Date) { width: 1%; white-space: nowrap; }
+.registry-column-Date { font-variant-numeric: tabular-nums; }
+:is(.registry-column-Description, .registry-column-Purpose) { min-width: 24ch; }
+
+@media (max-width: 40rem) {
+  .masthead-inner { min-height: 4.2rem; }
+  .masthead-logo img { width: 3.5rem; }
+  .registry-heading { align-items: flex-start; }
+  .registry-meta { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+}
