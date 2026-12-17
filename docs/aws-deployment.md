@@ -13,6 +13,8 @@ The current deployment is one Amazon Linux 2023 EC2 instance running Nginx and a
 
 ## Deploy code to the existing host
 
+The public hostname is `nrs.nena.org`. Once DNS points at the instance, obtain its Certbot certificate with `certonly --webroot -w /var/www/acme --cert-name nrs.nena.org -d nrs.nena.org` using the existing ACME webroot. Install `infra/nginx/nena-nrs-hostname.conf` in `/etc/nginx/conf.d/`, run `nginx -t`, and reload. The existing Certbot timer renews both certificates. Keep the IP HTTPS server as the `listen 443 ssl default_server` so direct-IP clients that omit the TLS hostname, including the on-host health checks, get the IP certificate.
+
 Run the tests, confirm a recent S3 backup, then update only the code and changed configuration. Do not rerun import or reset. If migrating from the older flat public directory, stop the editor briefly and run `node-22 src/generate.mjs` as `nrs` against the existing store. The generated `current` link selects the published artifacts and the canonical `store.json` together. The older store and files stay in place as migration inputs, but are no longer live. Verify the release with `node-22 src/validate.mjs` before switching Nginx and restarting the editor.
 
 Check the registry index, one detail page, a raw XML request, an XML attachment, and `/admin/login`. For a public-serving check, stop the editor briefly during a maintenance window and verify Nginx still serves the HTML and XML. Use `journalctl` for the editor and the backup/maintenance/health units. The prior complete release is retained, and older releases age out on successful publications. Use the documented rollback command instead of overwriting files under `current`.
